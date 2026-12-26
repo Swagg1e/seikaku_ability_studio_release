@@ -63,7 +63,7 @@ struct Island:View {
     private var color:Color {
         if model.review.working {return Color(red:0.78,green:0.61,blue:1)}
         if failed {return .orange}
-        return Color(red:0.35,green:0.94,blue:0.81)
+        return Color(red:92/255,green:232/255,blue:197/255)
     }
     private static func wide(_ rows:[Row],ability:Bool)->Bool {
         ability || rows.contains{$0.summary.count>5 && $0.least.isEmpty}
@@ -140,16 +140,18 @@ struct Island:View {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:5),count:columns),spacing:4) {
                 ForEach(rows.indices,id:\.self){i in
                     let r=rows[i]
+                    let shade:Color=r.review ? .orange : r.weak ? Color(red:197/255,green:232/255,blue:108/255):color
                     Button {model.compact?(false)} label:{
                         HStack(spacing:7) {
                             Text(r.topic != nil && Int(r.id) != nil ? "第 \(r.id) 题":r.id)
                                 .font(.system(size:single ? 13:11,weight:.medium,design:.monospaced)).foregroundStyle(.white.opacity(0.7))
                             Text(r.least.isEmpty ? r.summary:"\(r.choice) / \(r.least)")
                                 .font(.system(size:single ? 21:15,weight:.bold,design:.rounded))
-                                .foregroundStyle(r.review ? .orange:color)
+                                .foregroundStyle(shade)
+                            if r.weak {Text("推").font(.system(size:10,weight:.semibold)).foregroundStyle(shade)}
                             if r.reference?.contains("变化")==true {
                                 Image(systemName:"exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)
-                            } else if !model.isAbility && r.reference != nil && !r.review {
+                            } else if !model.isAbility && r.reference != nil && !r.review && !r.weak {
                                 Image(systemName:"checkmark").font(.caption2).foregroundStyle(.mint)
                             }
                         }.lineLimit(1).minimumScaleFactor(0.65)
@@ -157,12 +159,13 @@ struct Island:View {
                             .background(.white.opacity(0.10),in:RoundedRectangle(cornerRadius:8))
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    .accessibilityValue(r.evidenceLabel)
                     .contextMenu {
                         if r.offersCopy {
                             Button {model.copyStem(r)} label:{Label("将题干复制到剪切板",systemImage:"doc.on.doc")}
                         }
                     }
-                    .help([r.cue,r.reason,r.basis,r.reference].compactMap{$0}.joined(separator:"\n"))
+                    .help([r.evidenceLabel,r.cue,r.reason,r.basis,r.reference,r.sourceModel].compactMap{$0}.joined(separator:"\n"))
                 }
             }
         }.frame(height:height).id(model.captured)

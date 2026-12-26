@@ -28,6 +28,48 @@ final class Practice:ObservableObject {
     var hasPortrait:Bool {context.ability != true && context.ready}
     var ready:Bool {isAbility || hasPortrait}
     @Published var showingPreferences=false
+    @Published var recordTab=false
+    func openRecords() {recordTab=true;showingPreferences=true}
+    let journal:Journal
+    @Published var recordMode:RecordMode {
+        didSet {settings.set(recordMode.rawValue,forKey:"studio.records.mode")}
+    }
+    @Published var retention:Int {
+        didSet {settings.set(retention,forKey:"studio.records.days");pruneRecords()}
+    }
+    @Published var recordError:String?
+    private var totals=SessionTotals()
+    private var captureMode=RecordMode.off
+    private var captureDate=Date()
+    private var requestStart=0
+    private var lastPruned=Date.distantPast
+    func pruneRecords() {
+        do {try journal.prune(days:retention);lastPruned=Date()}
+        catch {recordError="无法清理到期记录，请检查目录权限。"}
+    }
+    private func record(_ event:String,_ result:Reply?,image:CGImage?=nil,verification:Bool=false) {
+        guard captureMode != .off,recordMode != .off else {return}
+        let mode:RecordMode=captureMode == .images && recordMode == .images ? .images:.results
+        let entry=PracticeRecord(date:verification ? Date():captureDate,session:totals.session,
+            exercise:exercise.title,event:event,capture:captured,model:result?.model ?? selectedModel.title,
+            seconds:result?.seconds ?? watch.elapsed,requests:verification ? 1:max(0,submitted-requestStart),
+            reused:verification ? 0:reuse,items:result?.items ?? [],image:nil)
+        do {
+            if Date().timeIntervalSince(lastPruned)>3600 {pruneRecords()}
+            var png:Data?
+            if mode == .images,let image {
+                png=NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])
+                guard png != nil else {throw Failure(error:"题图编码失败")}
+            }
+            try journal.append(entry,png:png,mode:mode)
+        } catch {recordError="未能保存练习记录，请检查目录权限和剩余空间。"}
+    }
+    private func completePage(_ result:Reply,image:CGImage,cached:Bool=false) {
+        reply=result
+        busy=false
+        totals.include(result)
+        record(cached ? "本地复用":"分析",presented,image:image)
+    }
     @Published var panel:PanelPreferences {
         didSet {if panel != oldValue {panel.save(settings)}}
     }
@@ -63,6 +105,8 @@ final class Practice:ObservableObject {
     }
     // The other tab can retain its own source and results, never a running worker or hotkey.
     private struct SavedPractice {
+        var totals=SessionTotals()
+        var captureMode=RecordMode.off
         var watch=CaptureWatch()
         var holdResults=false
         var failed=false
@@ -90,7 +134,7 @@ final class Practice:ObservableObject {
     }
     func selectExercise(_ next:Exercise) {
         guard canSwitch,exercise != next else {return}
-        let saved=SavedPractice(watch:watch,holdResults:holdResults,failed:failed,target:target,active:active,status:status,shortcut:shortcut,
+        let saved=SavedPractice(totals:totals,captureMode:captureMode,watch:watch,holdResults:holdResults,failed:failed,target:target,active:active,status:status,shortcut:shortcut,
             reply:reply,history:history,captured:captured,submitted:submitted,reuse:reuse,
             preview:preview,review:review,cache:cache,order:order)
         releaseResources()
@@ -102,6 +146,7 @@ final class Practice:ObservableObject {
         status=other.status;reply=other.reply;history=other.history
         captured=other.captured;submitted=other.submitted;reuse=other.reuse
         preview=other.preview;review=other.review;cache=other.cache;order=other.order
+        totals=other.totals;captureMode=other.captureMode
         watch=other.watch
         other=saved
         if active && target != nil {
@@ -182,6 +227,7 @@ final class Practice:ObservableObject {
         guard analyzing else {return}
         interrupt()
         busy=false
+        record("取消",nil,image:preview?.cgImage(forProposedRect:nil,context:nil,hints:nil))
         status="本题已取消 · 可重新截图"
     }
     func retryAnalysis() {
@@ -205,16 +251,20 @@ final class Practice:ObservableObject {
         let first=context.profile.components(separatedBy:" · ").first ?? ""
         return first.count<=10 && !first.contains("\n") ? first:"Seikaku"
     }
-    init(_ profile:Profile,settings:UserDefaults = .standard,store:ConfigurationStore = .local) {
+    init(_ profile:Profile,settings:UserDefaults = .standard,store:ConfigurationStore = .local,journal:Journal = .local) {
         context=profile
         exercise=profile.ability==true ? .ability:.personality
         selectedModel=profile.preferred ?? (profile.ability==true ? .auto:.terra)
         self.settings=settings
+        self.journal=journal
+        recordMode=RecordMode(rawValue:settings.integer(forKey:"studio.records.mode")) ?? .off
+        retention=[0,7,30].contains(settings.object(forKey:"studio.records.days") as? Int ?? -1) ? settings.integer(forKey:"studio.records.days"):7
         panel=PanelPreferences.load(settings)
         self.store=store
         rememberSettings = !settings.bool(forKey:"disableCodexSave")
         pinned=settings.object(forKey:"pinWindows") as? Bool ?? true
         intensity=profile.intensity ?? .natural
+        pruneRecords()
     }
     private var beforePicker=""
     func chooseWindow(list:Bool?=nil) {
@@ -307,7 +357,8 @@ final class Practice:ObservableObject {
         showingWindowList=false
         clearCurrent();history=PracticeHistory()
         captured=0;submitted=0
-        status="练习已完成，已释放窗口和快捷键"
+        status=totals.pages>0 ? totals.summary(exercise):"练习已完成，已释放窗口和快捷键"
+        totals=SessionTotals();captureMode = .off
     }
     func readOnce() {
         guard ready,canCapture,let target else {return}
@@ -315,6 +366,7 @@ final class Practice:ObservableObject {
         let ticket=generation
         failed=false;busy=true;reply=nil;preview=nil;reuse=0;review=ReviewState()
         status="正在截图…"
+        captureMode=recordMode;captureDate=Date();requestStart=submitted
         watch.start()
         captured+=1
         job=Task { [weak self] in
@@ -348,6 +400,7 @@ final class Practice:ObservableObject {
     }
     private func fail(_ error:Error) {
         failed=true;busy=false
+        record("分析失败",nil,image:preview?.cgImage(forProposedRect:nil,context:nil,hints:nil))
         status=error.localizedDescription
         onFinish?()
     }
@@ -362,7 +415,8 @@ final class Practice:ObservableObject {
             var result=prior
             result.items=keys.flatMap{cache[$0]?.items ?? []}
             result.seconds=watch.elapsed
-            reply=result;busy=false
+            result.attempts=0
+            completePage(result,image:all,cached:true)
             status="\(result.modelTitle) · \(result.items.count) 题 · 本地复用"
             onFinish?();return
         }
@@ -409,7 +463,8 @@ final class Practice:ObservableObject {
                 }
                 final.items=pages.flatMap{$0}
                 final.seconds=self.watch.elapsed
-                self.reply=final;self.failed=ids.isEmpty;self.busy=false
+                self.failed=ids.isEmpty
+                self.completePage(final,image:all)
                 let reused=raw.attempts==2 ? " · 复核":(self.reuse>0 ? " · 复用 \(self.reuse)":"")
                 self.status=ids.isEmpty ? "未读到完整题目，请调整后重截":
                     "\(final.modelTitle) · \(ids.count) 题"+reused
@@ -445,6 +500,7 @@ final class Practice:ObservableObject {
                         throw Failure(error:"未获得可核对的 Astra 结果，请检查裁图")
                     }
                     self.review.result=result
+                    self.record("Astra 验算",result,verification:true)
                     self.review.working=false;self.busy=false
                     self.status="验算完成 · 原答案已保留"
                     self.onFinish?()

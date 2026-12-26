@@ -7,6 +7,7 @@ private let accent=Color(red:0.02,green:0.47,blue:0.46)
 
 struct Panel:View {
     @ObservedObject var model:Practice
+    @Environment(\.colorScheme) private var scheme
     @State private var inspect=false
     @State private var preview=false
     @State private var copied=false
@@ -39,6 +40,7 @@ struct Panel:View {
         ScrollView {
             VStack(alignment:.leading,spacing:12) {
                 Text("会话确认的模拟画像").font(.title3.bold())
+                if let kind=model.context.simulationType {Label(kind+" · 仅补充弱倾向",systemImage:"person.fill.questionmark")}
                 Text(model.context.profile)
                 ForEach(Profile.fields,id:\.self){field in
                     if let value=model.context.portrait?[field] {
@@ -83,7 +85,7 @@ struct Panel:View {
                 Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:9) {
                     GridRow {
                         Label("计数",systemImage:"function").fontWeight(.medium)
-                        Text("四则逆算、图表读取、表格填空")
+                        Text("方程、单位换算、时间、图表和数量关系")
                     }
                     GridRow {
                         Label("言语",systemImage:"text.book.closed").fontWeight(.medium)
@@ -91,14 +93,14 @@ struct Panel:View {
                     }
                     GridRow {
                         Label("通用",systemImage:"viewfinder").fontWeight(.medium)
-                        Text("数字填空、组合选择及其他文字和计算题")
+                        Text("数量、言语、逻辑、图形、空间及其他类别")
                     }
                 }.labelStyle(.titleAndIcon)
                 Text("请让题干、材料和全部选项同屏可见。顶栏显示题号与答案，点结果查看依据或算式。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             } else {
                 IntensityControl(value:$model.intensity)
-                Text("强度只影响有序量表，YES / NO 不变。").font(.callout).foregroundStyle(.secondary)
+                Text("黄绿色「推」表示模拟推断，弱推断不随鲜明模式强化。").font(.callout).foregroundStyle(.secondary)
             }
         }.padding(17).background(.background,in:RoundedRectangle(cornerRadius:14))
     }
@@ -137,7 +139,11 @@ struct Panel:View {
                                     Text(r.topic != nil && Int(r.id) != nil ? "第 \(r.id) 题":r.id).font(.headline.monospaced())
                                     Text(r.label).foregroundStyle(.secondary)
                                     Spacer()
-                                    Text(r.summary).font(.headline).foregroundStyle(r.review ? .orange:.teal)
+                                    if !r.review {
+                                        Text(r.evidenceLabel).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Text(r.summary).font(.headline)
+                                        .foregroundStyle(r.review ? Color.orange : r.weak ? (scheme == .dark ? Color(red:197/255,green:232/255,blue:108/255) : Color(red:0.32,green:0.41,blue:0.04)) : .teal)
                                     if r.offersCopy {
                                         Button {model.copyStem(r)} label:{Label("复制题干",systemImage:"doc.on.doc")}
                                             .controlSize(.small).help("将题干复制到剪切板")
@@ -147,9 +153,15 @@ struct Panel:View {
                                 Text(r.cue).fixedSize(horizontal:false,vertical:true)
                                 Text(r.reason).foregroundStyle(.secondary)
                                 if let field=r.basis,!r.review {
-                                    Text((r.derived == true ? "画像推演 · ":"直接依据 · ")+field).font(.callout).foregroundStyle(.teal)
+                                    Text("依据 · "+field).font(.callout).foregroundStyle(.secondary)
                                 }
-                                if let note=r.reference {Text(note).font(.callout).foregroundStyle(.secondary)}
+                                if let detail=r.diagnosticText {
+                                    DisclosureGroup("判断详情") {
+                                        Text(detail).font(.callout).textSelection(.enabled)
+                                            .frame(maxWidth:.infinity,alignment:.leading)
+                                    }.font(.caption).foregroundStyle(.secondary)
+                                }
+                                if let note=r.reference {Text([note,r.sourceModel?.split(separator:"-").last.map { $0.capitalized }].compactMap{$0}.joined(separator:" · ")).font(.callout).foregroundStyle(.secondary)}
                             }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
                                 .background(.background,in:RoundedRectangle(cornerRadius:10))
                                 .contextMenu {
@@ -172,13 +184,19 @@ struct Panel:View {
                     .scaledToFit().frame(width:46,height:46).accessibilityHidden(true)
                 VStack(alignment:.leading,spacing:2) {
                     Text(model.exercise.appName).font(.system(size:21,weight:.semibold,design:.rounded))
-                    Text(model.isAbility ? "能力测评练习":"性格模拟练习").foregroundStyle(.secondary)
+                    Text(model.isAbility ? "通用级 · 网测模拟练习":"性格模拟练习").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Picker("模型",selection:Binding(get:{model.selectedModel},set:{model.selectModel($0)})){
                     ForEach(model.models,id:\.self){m in Text(m.title).tag(m)}
                 }.frame(width:155).disabled(!model.canSwitch)
                     .help("低推理。切换后重新截图，不会自动发送。")
+                if model.recordMode != .off || model.recordError != nil {
+                    Button {model.openRecords()} label:{
+                        Image(systemName:model.recordError != nil ? "exclamationmark.triangle.fill" : model.recordMode == .images ? "photo.stack":"doc.text")
+                            .foregroundStyle(model.recordError != nil ? Color.orange:Color.teal)
+                    }.buttonStyle(.plain).help(model.recordError ?? model.recordMode.title)
+                }
                 Button {model.showingPreferences=true} label:{
                     Image(systemName:"gearshape").font(.system(size:15)).frame(width:23,height:27)
                 }.buttonStyle(.plain).help("偏好设置 ⌘,").accessibilityLabel("偏好设置").disabled(model.picking)
@@ -201,7 +219,7 @@ struct Panel:View {
             if let note=model.configNote {Text(note).font(.caption).foregroundStyle(.orange)}
             if model.isAbility {
                 VStack(alignment:.leading,spacing:6) {
-                    Label(model.reply?.topic ?? "自动识别题型",systemImage:"text.viewfinder").font(.headline)
+                    Label(model.reply?.topic ?? "各类网测通用 · 自动识别题型",systemImage:"text.viewfinder").font(.headline)
                     Text(model.selectedModel == .auto ? "首答优先 Terra。GAB 手动重试或结果待核对时优先 Sol。":"使用 \(model.selectedModel.title) 快速分析。更换模型后，下次截图生效。")
                         .font(.callout)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
@@ -233,6 +251,7 @@ struct Panel:View {
                     }
                     Button("完成"){model.finish()}.disabled(model.picking).buttonStyle(.borderedProminent).tint(accent)
                 } else {
+                    if model.status.hasPrefix("本轮") && model.recordMode != .off {Button("查看记录"){model.openRecords()}}
                     Button("开始练习"){model.start()}.disabled(!model.ready || model.target==nil || model.picking)
                         .buttonStyle(.borderedProminent).tint(accent).controlSize(.large)
                 }

@@ -62,26 +62,80 @@ TILE_SCHEMA = record(dict(items=dict(type="array", items=PAIR)))
 
 RULES = ("取舍顺序", "执行习惯", "判断方式", "人际协作", "压力应对", "兴趣与变化", "边界与例外")
 ANCHOR_INSTRUCTION = """
-本轮使用会话预先确认的固定模拟画像。portrait 七项是唯一推演依据。以下规则替代仅因没有直接提到就留空的默认策略。
-对一道新题先依据行为、情境和例外理解各选项，再按取舍顺序比较。直接匹配优先，未直接写明时，从最接近的已确认行为合理延伸，给出可解释的相对建议。
-两项都符合或都不典型时，按已确认的优先级和例外取舍。弱倾向选择靠近中间的一档。YES/NO 比较同组中相对最像与最不像，最不像不等于绝对相反。
-不得把 MBTI 当结论，不因公司名、旧题号、选项位置或以前的模拟建议更改画像，不自行添加能力、私人经历或事实。不同题的相同含义保持同一偏好，尤其注意换序和反向陈述。
-basis 填最关键的一项画像字段名。derived 为 true 表示用间接行为或相对取舍推演，直接写明的为 false。解释简洁给出所用偏好和取舍，不输出思考过程。
-只有文字或标尺不清、选项不全、画像明确禁止延伸、或任何画像规则均无法支持取舍时才留空，basis 留空并解释原因。"""
-EVIDENCE = dict(basis=dict(type="string",enum=["",*RULES]),derived=dict(type="boolean"))
+这是已确认的虚构角色模拟。目标是给出符合该角色的行为方向，依据强弱单独表示。不要预测得分或猜企业偏好。
+先理解整句、否定词、频率和强度。分清内心反应、外在表达、失控和恢复速度；一种感受不必表现为同一种行为。表头的统一本时点说明不改变每句的含义。按题干本身区分通常会怎样与此刻实际发生了什么。用具体情境命名可比维度。
+可自由综合七项画像中的动机、习惯和边界，选择最有解释力的一项为 basis。直接对应写 derived=false，间接延伸写 true。明确偏好优先于类型。两项都典型或都不典型时按角色的相对偏好取舍。不得按题号、选项位置、社会期待或先前答案倒推偏好。
+当缺少直接描述，仍可根据相近行为或 simulation 提供的虚构类型设定，推演一般情绪、人际感受、自我评价或通常习惯。比较两侧哪边更像角色，方向有依据即给出选项；保留不确定性，勿仅因未逐字写入画像就跳过。若主要依据是类型，basis=类型假设，derived=true。没有 simulation 时不从摘要猜测类型。typeCheck 为采用、考量、无需或未启用，表示实际是否用到类型。
+confidence 表示依据充分程度而非行为强度。直接且清楚为高，间接为中或低，仅凭类型为低。弱方向在有序量表用同侧内档。理由简述关键联系，弱方向注明假设，不陈述为本人的事实。
+具体既往经历、实际参与频率、身份、技能、当前身心状况若无资料，留空并标本人确认。无法看清、选项残缺、同情境明确冲突也留空。无可解释方向才标依据不足。留空时 basis 为空、confidence=无；已有方向时 issue 必须为空。"""
+
+# Fictional character cues. A user-confirmed profile always takes precedence.
+TYPES=[a+b+c+d for a in "EI" for b in "NS" for c in "TF" for d in "JP"]
+CUES={
+    "E":"倾向在互动中理清想法，愿意主动联系和表达。",
+    "I":"倾向先独自整理想法，偏好有准备或小范围的交流。",
+    "N":"先看整体模式和未来可能，愿意设想新办法。",
+    "S":"先看可观察的细节、经验和具体用途。",
+    "T":"先看事实和一致标准，常通过分析原因、讨论办法来应对分歧。",
+    "F":"先考虑个人价值与他人的感受，常以理解和回应来处理分歧。",
+    "J":"偏好事先安排与明确承诺，出现意外时倾向恢复秩序。",
+    "P":"偏好保留调整空间，出现意外时倾向灵活尝试。"
+}
+STYLES={
+    "TJ":"倾向用进展和兑现目标评价自己，受挫时可能急于找出障碍并采取行动。",
+    "TP":"倾向用理解问题、验证方案评价自己，受挫时可能转向探索替代办法。",
+    "FJ":"重视关系与承诺，受挫时可能先稳定团队气氛、修复合作。",
+    "FP":"重视内心认同与自主选择，受挫时可能先整理感受、再寻找合适的做法。"
+}
+
+def simulation(code):
+    if code not in TYPES:raise ValueError("无效的模拟类型")
+    return dict(type=code,cues=[CUES[k] for k in code]+[STYLES[code[2:]]],
+                limits="仅供虚构角色补充方向。不能据此断言真实经历、能力、情绪强度或心理状况。")
+
+ISSUES=["本人确认","标尺不清","选项不全","依据不足","方向冲突"]
+EVIDENCE = dict(basis=dict(type="string",enum=["",*RULES,"类型假设"]),derived=dict(type="boolean"),
+                confidence=dict(type="string",enum=["高","中","低","无"]),
+                typeCheck=dict(type="string",enum=["采用","考量","无需","未启用"]),
+                issue=dict(type="string",enum=["",*ISSUES]))
+
 def grounded(schema):
     item=schema["properties"]["items"]["items"]
     return record(dict(items=dict(type="array",items=record({**item["properties"],**EVIDENCE}))))
 
-def attach_basis(items, data):
+def attach_basis(items,data,simulation_type=None):
+    sources={}
+    for item in data["items"]:
+        key=item.get("id",item.get("i","")).strip()
+        sources[key]=item if key not in sources else {}
     for row in items:
+        source=sources.get(row["id"],{})
+        basis=source.get("basis","")
+        issue=source.get("issue","")
+        confidence=source.get("confidence","")
+        pick=" / ".join(filter(None,[source.get("a",source.get("yes","")),source.get("no","")])).strip()
+        row.update(rawPick=pick,rawBasis=basis,rawIssue=issue,rawConfidence=confidence,
+                   rawReason=source.get("r",source.get("reason","")),typeCheck=source.get("typeCheck",""))
+        typed=basis=="类型假设" and simulation_type in TYPES
         if row["review"]:
-            continue
-        found = [r for r in data["items"] if r.get("id",r.get("i","")).strip()==row["id"]]
-        if len(found)!=1 or found[0].get("basis") not in RULES or not row["reason"].strip():
-            row.update(review=True, choice="",least="",axis="",direction=0,reason="未找到可核对的画像依据")
+            row["issue"]=issue if issue in ISSUES else ("选项不全" if pick else "依据不足")
+            row["reviewStage"]="选项校验" if pick else "模型留空"
+        elif issue and issue!="依据不足":
+            row.update(issue=issue if issue in ISSUES else "依据不足",reviewStage="模型要求核对",review=True)
+        elif (not typed and basis not in RULES) or not row["reason"].strip():
+            row.update(issue="依据不足",reviewStage="依据校验",review=True,reason="未找到可核对的画像依据")
         else:
-            row.update(basis=found[0]["basis"], derived=found[0]["derived"])
+            derived=typed or source.get("derived",False)
+            if typed or issue or confidence=="无":
+                confidence="低"
+            elif derived and confidence!="低":
+                confidence="中"
+            elif not confidence:
+                confidence="高"
+            row.update(basis=(simulation_type+" 类型假设") if typed else basis,derived=derived,
+                       confidence=confidence,evidence="type" if typed else "derived" if derived else "direct")
+        if row["review"]:
+            row.update(choice="",least="",axis="",direction=0,confidence="无")
     return items
 
 
@@ -134,11 +188,13 @@ def unpack(data):
 
 
 def checked_profile(p):
-    if not isinstance(p,dict) or set(p) not in ({"company","profile"},{"company","profile","portrait"}):
+    if not isinstance(p,dict) or set(p)-{"simulationType"} not in ({"company","profile"},{"company","profile","portrait"}):
         raise ValueError("需要 company 和 profile")
     for k, limit in (("company",80),("profile",1600)):
         if not isinstance(p[k],str) or not p[k].strip() or len(p[k]) > limit:
             raise ValueError("画像或企业名称为空或过长")
+    if "simulationType" in p and ("portrait" not in p or p["simulationType"] not in TYPES):
+        raise ValueError("请确认模拟类型")
     if "portrait" in p:
         traits=p["portrait"]
         if (not isinstance(traits,dict) or set(traits)!=set(RULES)
@@ -228,7 +284,7 @@ class Session:
             return msg["result"]
 
     def connect(self):
-        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.7.0"))
+        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.8.1"))
         self.send(dict(method="initialized"))
         acct=self.request("account/read",refreshToken=False).get("account")
         if not acct or acct["type"]!="chatgpt":
@@ -261,12 +317,21 @@ class Session:
             items=ability.reading_result(reading,raw)
         else:
             items=ability.process(self.ability_turn(png))
+        for row in items:row["sourceModel"]=self.model
+        unresolved=[r["id"] for r in items if r["review"] and r.get("issue")!="单位核对"]
         attempts=1
         if (automatic and self.model==MODELS["terra"] and
-                (not items or any(row["review"] for row in items)) and
+                (not items or unresolved) and
                 practice_model(self.catalog,"sol")==MODELS["sol"]):
             self.choose("sol")
-            retry=ability.process(self.ability_turn(png))
+            if unresolved and len(unresolved)<len(items) and all(re.fullmatch(r"[0-9]{1,5}",x) for x in unresolved):
+                self.thread=None
+                raw=self.ask(None,ability.INSTRUCTIONS+"\n仅返回指定题号，保持原题号及选项顺序。",ability.SCHEMA,
+                             {"task":"独立复核指定题目","ids":unresolved},png)
+            else:
+                raw=self.ability_turn(png)
+            retry=ability.process(raw)
+            for row in retry:row["sourceModel"]=self.model
             # Preserve verified rows when the second pass sees fewer items.
             if not items:
                 items=retry
@@ -274,10 +339,15 @@ class Session:
                 if (len(retry)==1 and retry[0]["id"]==reading["number"] and not retry[0]["review"]
                         and retry[0].get("topic")==items[0].get("topic")):
                     items=retry
-            elif [r["id"] for r in items]==[r["id"] for r in retry]:
-                items=[b if a["review"] and not b["review"] and a.get("topic")==b.get("topic") and
-                       [ability.option_key(x) for x in a["options"]]==[ability.option_key(x) for x in b["options"]]
-                       else a for a,b in zip(items,retry)]
+            else:
+                by_id={r["id"]:r for r in retry}
+                # Match by question and option order, never by position in a shorter reply.
+                for i,first in enumerate(items):
+                    second=by_id.get(first["id"])
+                    if first["id"] not in unresolved or not second or second["review"]:continue
+                    if first.get("topic")!=second.get("topic"):continue
+                    if list(map(ability.option_key,first["options"]))!=list(map(ability.option_key,second["options"])):continue
+                    items[i]=second
             attempts=2
         return dict(items=items,model=self.model,auth="chatgpt",turn=self.turn,attempts=attempts)
 
@@ -288,12 +358,14 @@ class Session:
             instruction = instruction.replace("无画像依据或无法判断时","无法辨识时") + ANCHOR_INSTRUCTION
             schema = grounded(schema)
         payload = dict(profile=profile,prior=history or {})
+        if profile.get("simulationType"):
+            payload["simulation"]=simulation(profile["simulationType"])
         if tiles:
             payload["visibleGroups"]=tiles
         parsed=self.ask(profile,instruction,schema,payload,png)
         items=unpack_tiles(tiles,parsed) if tiles else unpack(parsed)
         if "portrait" in profile:
-            items=attach_basis(items,parsed)
+            items=attach_basis(items,parsed,profile.get("simulationType"))
         return dict(items=items,model=self.model,auth="chatgpt",turn=self.turn)
 
     def ability_turn(self,png):

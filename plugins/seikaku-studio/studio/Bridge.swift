@@ -17,10 +17,12 @@ struct Profile: Codable, Equatable {
     var portrait: [String:String]? = nil
     var confirmed: Bool? = nil
     var ability: Bool? = nil
+    var simulationType:String? = nil
     static let fields=["取舍顺序","执行习惯","判断方式","人际协作","压力应对","兴趣与变化","边界与例外"]
-    var forAnalysis:Profile {Profile(company:company,profile:profile,portrait:portrait)}
+    var forAnalysis:Profile {Profile(company:company,profile:profile,portrait:portrait,simulationType:simulationType)}
     var ready:Bool {
-        if ability==true {return confirmed==true && portrait==nil && profile.isEmpty && company.isEmpty && intensity==nil}
+        if ability==true {return simulationType==nil && confirmed==true && portrait==nil && profile.isEmpty && company.isEmpty && intensity==nil}
+        if let type=simulationType, type.count != 4 || type.range(of:"^[EI][NS][TF][JP]$",options:.regularExpression)==nil {return false}
         guard preferred != .auto else {return false}
         guard !company.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,company.count<=80,
               !profile.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,profile.count<=1600 else {return false}
@@ -77,12 +79,53 @@ struct Row: Codable {
     var modelChoice:String? = nil
     var topic:String? = nil
     var stem:String? = nil
+    var evidence:String? = nil
+    var issue:String? = nil
+    var rawPick:String? = nil
+    var sourceModel:String? = nil
+    var confidence:String? = nil
+    var typeCheck:String? = nil
+    var rawReason:String? = nil
+    var rawBasis:String? = nil
+    var rawIssue:String? = nil
+    var rawConfidence:String? = nil
+    var reviewStage:String? = nil
+    var reusedFrom:String? = nil
+    var weak:Bool {
+        !review && (derived == true || evidence=="inferred" || evidence=="type" || evidence=="derived"
+            || (kind != "ability" && (confidence=="低" || confidence=="中")))
+    }
+    var evidenceLabel:String {
+        guard kind != "ability", !review, let confidence else {return grade}
+        return grade+" · "+confidence+"可信度"
+    }
+    var diagnosticText:String? {
+        guard kind != "ability", rawReason != nil else {return nil}
+        let pick=rawPick ?? ""
+        var lines=["模型原选　"+(pick.isEmpty ? "留空":pick)]
+        if let c=rawConfidence, !c.isEmpty {lines.append("原可信度　"+c)}
+        if let b=rawBasis, !b.isEmpty {lines.append("原依据　"+b)}
+        if let t=typeCheck, !t.isEmpty {lines.append("类型参考（模型自报）　"+t)}
+        if let r=rawReason, !r.isEmpty {lines.append("原理由　"+r)}
+        if let i=rawIssue, !i.isEmpty {lines.append("原提示　"+i)}
+        if let id=reusedFrom {lines.append("复用第 "+id+" 题的判断")}
+        if let stage=reviewStage {lines.append("核对环节　"+stage)}
+        lines.append("显示结果　"+summary+(review ? "" : " · "+evidenceLabel))
+        return lines.joined(separator:"\n")
+    }
+    var weight:Int { evidence=="type" ? 0 : weak ? 1 : 2 }
+    var grade:String {
+        if review {return issue ?? "请核对"}
+        if kind=="ability" {return weak ? "模型判断":"本地复算"}
+        if evidence=="direct" {return "直接依据"}
+        return evidence=="type" ? "类型假设" : weak ? "画像推演":"直接依据"
+    }
     var offersCopy:Bool {topic != "词汇"}
     var label: String {
         topic ?? ["pair":"两端倾向", "rating":"符合度", "single":"单选", "most_least":"最像与最不像", "ranking":"排序","ability":"参考答案"][kind] ?? "待核对"
     }
     var summary: String {
-        if review { return "请核对" }
+        if review { return issue ?? "请核对" }
         return least.isEmpty ? choice : "最像 \(choice)   最不像 \(least)"
     }
 }

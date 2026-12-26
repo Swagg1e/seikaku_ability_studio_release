@@ -52,7 +52,13 @@ private func example(_ shift:Int,_ selected:Bool=false) -> CGImage {
         precondition(first.grouped && first.keys.count==2 && second.keys.count==2)
         precondition(first.keys[1]==second.keys[0] && middle.keys==[first.keys[1]])
         print("PASS incomplete edge groups excluded, stable group keys through scrolling and changed radio state")
-        let app=Practice(p)
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let recordSuite="Test."+UUID().uuidString
+        let prefs=UserDefaults(suiteName:recordSuite)!
+        defer {try? FileManager.default.removeItem(at:root);prefs.removePersistentDomain(forName:recordSuite)}
+        let app=Practice(p,settings:prefs,journal:Journal(directory:root))
+        precondition(app.recordMode == .off && app.retention==7)
+        app.recordMode = .images
         let fake=Fake()
         var reads=0,small=false,released=false,frame=example(0)
         var press:(()->Void)?
@@ -92,6 +98,10 @@ private func example(_ shift:Int,_ selected:Bool=false) -> CGImage {
         await waitFor(3)
         app.finish();press?();fake.result([4],2)
         precondition(released && !app.keyBound && !app.active && app.target==nil && app.reply==nil && app.history.hints.isEmpty && fake.stopped && reads==4)
+        let records=try app.journal.records()
+        precondition(records.count==3 && records.allSatisfy{$0.image != nil} && records.contains{$0.requests==0})
+        precondition(app.status.contains("题次"))
+        print("PASS session totals, per-shot PNG with cache, late reply not persisted")
         print("PASS finish releases key/selection, clears history and ignores late completion")
         let other=Practice(p)
         other.makePipe={Fake()};other.setKey={_,_ in false}

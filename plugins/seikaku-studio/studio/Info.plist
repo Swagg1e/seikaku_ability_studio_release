@@ -3,8 +3,8 @@
 <key>CFBundleExecutable</key><string>SeikakuStudio</string>
 <key>CFBundleName</key><string>Seikaku Studio</string>
 <key>CFBundleIdentifier</key><string>local.studio.seikakustudio</string>
-<key>CFBundleVersion</key><string>28</string>
-<key>CFBundleShortVersionString</key><string>2.7.0</string>
+<key>CFBundleVersion</key><string>30</string>
+<key>CFBundleShortVersionString</key><string>2.8.1</string>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>

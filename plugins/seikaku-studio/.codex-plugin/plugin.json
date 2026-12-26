@@ -1,16 +1,16 @@
 {
   "name": "seikaku-studio",
-  "version": "2.7.0",
-  "description": "Seikaku Studio 与 Ability Studio 共用一个窗口。能力练习自动识别计数、言语和其他选择题。切换到性格练习时独立保留窗口、进度和模型。",
+  "version": "2.8.1",
+  "description": "Seikaku Studio 与 Ability Studio 共用一个窗口。通用级能力练习适用于各类获准的网测模拟，自动识别数量、言语、逻辑、图形、空间等题型。切换到性格练习时独立保留窗口、进度和模型。",
   "skills": "./skills/",
   "interface": {
     "displayName": "Seikaku Studio",
     "logo": "./studio/assets/Studio.png",
     "composerIcon": "./studio/assets/Studio.png",
-    "shortDescription": "计数、言语与性格练习 · 截图识别 · Astra 独立验算",
+    "shortDescription": "通用级网测练习 · 性格模拟 · 本地复盘",
     "category": "Productivity",
     "defaultPrompt": [
-      "启动 Ability Studio，练习玉手箱言语和计数题，模型选自动。",
+      "启动 Ability Studio，进行通用网测模拟练习，模型选自动。",
       "使用 Seikaku Studio，和我讨论玉手箱性格本格版的模拟画像，确认后启动。",
       "使用 Seikaku Studio 准备 SPI 截图练习，先确认人格和取舍顺序。"
     ]

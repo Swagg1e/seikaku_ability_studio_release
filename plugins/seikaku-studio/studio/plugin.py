@@ -8,12 +8,13 @@ import time
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
-from engine import MODELS, RULES, checked_profile
+from engine import MODELS, RULES, TYPES, checked_profile
 
 TOOL=dict(name="seikaku_studio_launch",
           description="只有用户在会话中确认七项完整画像和强度并要求启动后，才可按确认稿打开练习浮窗。打开时不采集。",
           inputSchema=dict(type="object",additionalProperties=False,required=["company","profile","portrait","confirmed","intensity"],
                            properties=dict(company=dict(type="string",minLength=1,maxLength=80),
+                                           simulationType=dict(type="string",enum=TYPES,description="可选，仅在用户确认使用该模拟类型补充弱倾向时传入。"),
                                            profile=dict(type="string",minLength=1,maxLength=1600),
                                            confirmed=dict(type="boolean",enum=[True],description="用户已明确确认最终画像及本次启动。"),
                                            portrait=dict(type="object",required=list(RULES),additionalProperties=False,
@@ -24,7 +25,7 @@ TOOL=dict(name="seikaku_studio_launch",
                                                           description="温和、自然或鲜明。请使用会话确认的强度。"))))
 
 ABILITY_TOOL=dict(name="ability_studio_launch",
-    description="启动 Ability Studio，自动识别计数、言语和其他选择题。启动时不读取文件、网页或画像。由用户选择窗口并触发截图。",
+    description="启动 Ability Studio，通用级入口，适用于各类别获准的网测模拟练习，自动识别题型。启动时不读取文件、网页或画像。由用户选择窗口并触发截图。",
     inputSchema=dict(type="object",additionalProperties=False,
                      properties=dict(preferred=dict(type="string",enum=["auto",*MODELS],
                          description="auto 首答优先 Terra。GAB 手动重试或结果待核对时优先 Sol。可指定固定模型。"))))
@@ -82,7 +83,7 @@ def open_app(context):
 def handle(method, params):
     if method=="initialize":
         return dict(protocolVersion=params.get("protocolVersion","2024-11-05"),capabilities={"tools":{}},
-                    serverInfo=dict(name="seikaku-studio",version="2.7.0"))
+                    serverInfo=dict(name="seikaku-studio",version="2.8.1"))
     if method=="ping": return {}
     if method=="tools/list": return dict(tools=[TOOL,ABILITY_TOOL])
     handlers={TOOL["name"]:launch,ABILITY_TOOL["name"]:launch_ability}

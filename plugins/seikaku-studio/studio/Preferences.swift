@@ -1,15 +1,18 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PreferencesSheet:View {
     @ObservedObject var model:Practice
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var body:some View {
         VStack(alignment:.leading,spacing:15) {
-            HStack {
-                Image(systemName:"macbook").font(.title2).foregroundStyle(.teal)
-                Text("顶栏偏好设置").font(.title2.bold())
-                Spacer()
-            }
+            Picker("偏好设置",selection:$model.recordTab) {
+                Text("顶栏设置").tag(false)
+                Text("练习记录").tag(true)
+            }.labelsHidden().pickerStyle(.segmented)
+            if model.recordTab {
+                RecordSettings(model:model)
+            } else {
             VStack(alignment:.leading,spacing:12) {
                 Picker("显示模式",selection:$model.panel.mode) {
                     ForEach(PanelMode.allCases,id:\.self){item in Text(item.title).tag(item)}
@@ -36,12 +39,14 @@ struct PreferencesSheet:View {
                 Toggle("动画效果",isOn:$model.panel.animations).toggleStyle(.switch)
                 if reduceMotion {Text("系统已开启减少动态效果。").font(.caption).foregroundStyle(.secondary)}
             }.padding(16).background(.background,in:RoundedRectangle(cornerRadius:12))
+            }
             HStack {
-                Button("恢复默认"){model.panel=PanelPreferences();model.holdResults=false}
+                if !model.recordTab {Button("恢复默认"){model.panel=PanelPreferences();model.holdResults=false}}
                 Spacer()
                 Button("完成"){model.showingPreferences=false}.keyboardShortcut(.defaultAction)
             }
         }.padding(22).frame(width:462)
+            .onDisappear {model.recordTab=false}
             .onExitCommand {model.showingPreferences=false}
     }
 }
@@ -50,7 +55,7 @@ struct QuotaFooter:View {
     @State private var showInfo=false
     var body:some View {
         HStack(alignment:.firstTextBaseline,spacing:7) {
-            Text("分析、重试和验算会使用 Codex 额度。请确认余量，仅在允许辅助的练习中使用。")
+            Text("使用 Codex 订阅额度。仅用于自制或获准的模拟练习。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:0)
             Button {showInfo=true} label:{Image(systemName:"info.circle")}
@@ -65,5 +70,97 @@ struct QuotaFooter:View {
                     }.fixedSize(horizontal:false,vertical:true).padding(18).frame(width:350)
                 }
         }
+    }
+}
+
+private struct RecordSettings:View {
+    @ObservedObject var model:Practice
+    @State private var entries=[PracticeRecord]()
+    @State private var clearing=false
+    private func refresh() {
+        model.recordError=nil
+        model.pruneRecords()
+        do {entries=try model.journal.records()}
+        catch {model.recordError="读取失败，请打开记录目录检查文件。"}
+    }
+    private func export() {
+        let panel=NSSavePanel()
+        panel.nameFieldStringValue="Studio练习记录.json"
+        panel.allowedContentTypes=[.json]
+        guard panel.runModal() == .OK,let url=panel.url else {return}
+        do {
+            try Journal.encode(entries).write(to:url,options:.atomic)
+            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)
+        } catch {model.recordError="导出失败，请检查文件权限。"}
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:12) {
+            Picker("保存内容",selection:$model.recordMode) {
+                ForEach(RecordMode.allCases,id:\.self){ mode in Text(mode.title).tag(mode)}
+            }.pickerStyle(.segmented).labelsHidden().disabled(model.busy)
+            Text("仅保存在本机。记录可能包含题目文字、选项、模拟依据与答案。题图可包含窗口内其他内容，仅在获准留存时开启。关闭后不再新增，已有记录仍按期限清理。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Picker("保留期限",selection:$model.retention) {
+                Text("7 天").tag(7)
+                Text("30 天").tag(30)
+                Text("手动清除").tag(0)
+            }.onChange(of:model.retention){_,_ in refresh()}
+            Text("缩短期限会立即移除过期记录和题图。导出的副本由你管理。")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            HStack {
+                Text("本机记录 · \(entries.count)").font(.headline)
+                Spacer()
+                Button("打开目录") {
+                    do {NSWorkspace.shared.open(try model.journal.folder())}
+                    catch {model.recordError="无法打开目录。"}
+                }
+                Button("导出 JSON"){export()}.disabled(entries.isEmpty)
+            }
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:8) {
+                    if entries.isEmpty {Text("暂无记录").foregroundStyle(.secondary).frame(maxWidth:.infinity).padding()}
+                    ForEach(entries.indices,id:\.self){ i in
+                        let entry=entries[i]
+                        DisclosureGroup {
+                            Text("\(entry.event) · \(entry.model) · 请求 \(entry.requests) 次 · 复用 \(entry.reused) 组")
+                            ForEach(entry.items.indices,id:\.self){ j in
+                                let r=entry.items[j]
+                                Text("\(r.id)   \(r.summary) · \(r.evidenceLabel)").fontWeight(.semibold)
+                                Text([r.cue,r.reason,r.reference,r.basis,r.sourceModel].compactMap{$0}.joined(separator:"\n"))
+                                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                                if let detail=r.diagnosticText {
+                                    DisclosureGroup("判断详情") {
+                                        Text(detail).font(.callout).textSelection(.enabled)
+                                    }
+                                }
+                            }
+                            if let image=entry.image, image.hasPrefix("studio-"),image.hasSuffix(".png"),
+                               UUID(uuidString:String(image.dropFirst(7).dropLast(4))) != nil {
+                                Button("在访达中查看题图"){
+                                    NSWorkspace.shared.activateFileViewerSelecting([model.journal.directory.appendingPathComponent(image)])
+                                }
+                            }
+                        } label:{
+                            HStack {
+                                Text(entry.date.formatted(date:.numeric,time:.standard)).monospacedDigit()
+                                Spacer()
+                                Text("\(entry.exercise) · \(entry.items.count) 题")
+                                Text(String(format:"%.1f 秒",entry.seconds)).foregroundStyle(.secondary)
+                            }.font(.callout)
+                        }.padding(10).background(.background,in:RoundedRectangle(cornerRadius:9))
+                    }
+                }
+            }.frame(height:175)
+            if let error=model.recordError {Text(error).font(.caption).foregroundStyle(.orange)}
+            Button("清除本机练习记录…",role:.destructive){clearing=true}.disabled(model.busy)
+                .confirmationDialog("永久清除两个模式的练习记录与题图？",isPresented:$clearing,titleVisibility:.visible) {
+                    Button("清除记录与题图",role:.destructive) {
+                        do {try model.journal.prune(days:0,all:true);refresh()}
+                        catch {model.recordError="清除未完成，请检查目录。"}
+                    }
+                    Button("取消",role:.cancel){}
+                }
+        }.onAppear {refresh()}.onChange(of:model.busy){_,busy in if !busy {refresh()}}
     }
 }
