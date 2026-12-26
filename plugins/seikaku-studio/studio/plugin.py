@@ -8,6 +8,7 @@ import time
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
+import update_check
 from engine import MODELS, RULES, TYPES, checked_profile
 
 TOOL=dict(name="seikaku_studio_launch",
@@ -77,15 +78,17 @@ def open_app(context):
             message+=("正在显示首次权限引导。请告知用户，若想从列表选择 Chrome 窗口，"
                       "请点「前往授权」，在「隐私与安全 → 录屏与系统录音」开启 Seikaku Studio，"
                       "再按提示重启。也可选「仅用系统选窗」。")
-        return message+"本次操作未触发截图。"
+        return message+"本次操作未触发截图。"+update_check.notice()
 
 
 def handle(method, params):
     if method=="initialize":
         return dict(protocolVersion=params.get("protocolVersion","2024-11-05"),capabilities={"tools":{}},
-                    serverInfo=dict(name="seikaku-studio",version="2.8.1"))
+                    serverInfo=dict(name="seikaku-studio",version="2.8.2"))
     if method=="ping": return {}
-    if method=="tools/list": return dict(tools=[TOOL,ABILITY_TOOL])
+    if method=="tools/list": return dict(tools=[TOOL,ABILITY_TOOL,update_check.TOOL])
+    if method=="tools/call" and params.get("name")==update_check.TOOL["name"]:
+        return update_check.status(params.get("arguments",{}))
     handlers={TOOL["name"]:launch,ABILITY_TOOL["name"]:launch_ability}
     if method=="tools/call" and params.get("name") in handlers:
         try: return dict(content=[dict(type="text",text=handlers[params["name"]](params.get("arguments",{})))])

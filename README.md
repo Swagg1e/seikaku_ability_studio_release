@@ -1,4 +1,4 @@
-# Seikaku Studio 与 Ability Studio 2.8.1
+# Seikaku Studio 与 Ability Studio 2.8.2
 
 一个 macOS 应用，两个练习模式。性格练习按预先确认的模拟画像提供对照，能力练习为通用入口，支持计数、图表、阅读等题型。两种模式均由你选择窗口、触发截图、核对和填写答案。请只在允许使用辅助工具的练习中使用。
 
@@ -11,16 +11,37 @@
 
 需要 macOS 15 或更高版本、Xcode 命令行工具（Swift 和 Python 3）、支持本地插件的 Codex CLI 和 ChatGPT 登录。缺少开发工具时，可在终端运行 `xcode-select --install`。模型分析使用当前账号的 Codex 额度，实际可用模型取决于账号与客户端。
 
-在 Mac 的本地 Codex 会话中发送下列指令，将尖括号部分换成真实仓库地址。
+在装有本地 Codex 的 Mac 上复制这句话。纯网页对话无法操作本机钥匙串。
 
-> 请把 <仓库地址> 安装为我本机的 Codex 插件。先阅读 README 并核对来源、脚本和运行条件，保留源码目录，安装后检查插件来源、版本与启用状态，打开应用。若出现首次权限引导，请说明需要授权给哪个应用、如何重启，以及如何仅用系统选窗。
+> 请从 https://github.com/Swagg1e/seikaku_ability_studio_release.git 安装 Seikaku Studio 发布版，按 README 在这台 Mac 上完成本地签名，验证并打开应用。
 
-执行安装时请按以下步骤操作。
+### 一句话更新
 
-1. 克隆到一个长期保留的目录。保留隐藏的 `.agents`、`.codex-plugin` 及 `.mcp.json`。若已有同名市场指向其他目录，先核对来源，避免覆盖原安装。
-2. 在项目根目录运行 `/bin/zsh Install.command`。它会编译并在本机签名，注册本地市场，安装插件并启动应用。检查 `seikaku-studio@seikaku-local` 显示 `installed, enabled` 且来源为当前项目。仅安装可加 `--no-launch`。
-3. 新建本地 Codex 会话。可说「启动 Ability Studio，使用自动模型」或「启动 Seikaku Studio，先和我确认这次的模拟画像」。性格练习在用户确认画像与强度后才启动。插件包含性格、能力和离线练习三个技能，两个启动工具共用一个应用。
-4. 下次可双击 [Launch.command](Launch.command) 打开。更新前先结束练习并退出程序，在原目录更新源码后重新安装。
+已安装的用户在本地 Codex 对话里说下面这句话即可。
+
+> 请把 Seikaku Studio 发布版从官方仓库更新到最新版，沿用本机签名和已有设置，更新后核对应用与插件版本。
+
+**2.8.2 的变化**　首次安装时创建本机签名，新增对话版本提醒和手动更新脚本。能力和性格分析沿用 2.8.1。
+
+### 给负责安装和更新的 Codex
+
+1. 从 `https://github.com/Swagg1e/seikaku_ability_studio_release.git` 的 `main` 分支克隆到长期保留的目录，保留隐藏文件。先运行 `codex plugin marketplace list` 核对 `seikaku-local` 的来源。已有同名市场指向不同项目时，不覆盖现有安装。
+2. 首次安装时检查脚本，在仓库根目录运行 `/bin/zsh Install.command`。脚本在本机编译、签名、注册插件并打开 Studio。需要仅安装时加 `--no-launch`。不用在对话里输入密码、私钥或个人画像。
+3. 仅在用户明确要求更新时，确认练习已结束并正常退出 Studio，核对原安装目录、官方远端、本地修改和待更新内容。在原目录执行 `/bin/zsh Update.command --apply`。只允许更新干净的 main 分支，保留用户已有的修改和本地配置。更新操作不自动启动应用。
+4. 从 2.8.1 或更早版本首次升级时，旧目录还没有更新脚本。核对上述来源、分支和工作区后，先运行 `git pull --ff-only origin main`，再执行 `/bin/zsh Install.command --no-launch`。如果已更新源码但安装中断，保留现有目录，解决报错后重新运行安装脚本。
+5. 检查 `codex plugin list --marketplace seikaku-local` 显示 `seikaku-studio@seikaku-local` 已安装并启用，且来源和版本正确。用 `codesign --verify --strict` 检查应用签名，核对应用版本与插件版本。建议在新的本地会话引用插件，避免老会话使用旧缓存。可说「启动 Ability Studio」或「启动 Seikaku Studio，先确认画像」。也可双击 [Launch.command](Launch.command) 打开。
+
+### 本机签名与授权
+
+首次安装会在用户的登录钥匙串中创建或复用名为 `Seikaku Studio Release Local Signing` 的本地代码签名证书。每台 Mac 自行生成私钥，导入钥匙串后不可导出。应用目录旁的 `SigningIdentity` 只保存公开证书指纹。安装脚本不会添加系统信任、上传签名材料或代替用户授权录屏。系统如弹出钥匙串确认，请自行核对并操作。
+
+保留同一证书、应用标识和安装目录，有助于 macOS 在更新后识别原应用。首次从临时签名迁移、换机、证书失效或系统要求时可能需要重新授权。若签名失败，请先检查原钥匙串，避免直接删除证书。[Apple 关于应用身份的说明](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
+
+### 对话中的版本提醒
+
+在本地 Codex 会话中引用性格或能力插件时，助手可以调用版本检查工具。通过对话启动成功后也会补查。两个入口每 24 小时合计最多请求一次，失败也计入。只通过 HTTPS 读取 GitHub 上本仓库的公开插件版本文件，网络服务能看到常规连接信息。检查不发送本机版本、画像、题图或登录信息。离线和超时时继续原任务。不会后台轮询、拉取代码或自行安装。直接打开应用不检查。
+
+如需关闭，可让 Codex 在 `~/Library/Application Support/Seikaku Studio Release/` 目录创建空文件 `DisableUpdateChecks`，移除此文件即可恢复。提醒只在调用插件工具的对话中显示。
 
 ## 首次打开
 

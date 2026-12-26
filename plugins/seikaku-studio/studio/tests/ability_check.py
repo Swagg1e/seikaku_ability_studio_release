@@ -54,7 +54,8 @@ for args in [dict(profile="x"),dict(confirmed=True),dict(url="private"),dict(png
 with patch.object(plugin,'open_app',side_effect=lambda x:x):
     ctx=plugin.launch_ability({})
     assert ctx['ability'] and ctx['preferred']=='auto' and not ctx['company'] and not ctx['profile'] and 'portrait' not in ctx
-assert len(plugin.handle("tools/list",{})['tools'])==2
+assert {t['name'] for t in plugin.handle("tools/list",{})['tools']}=={
+    "seikaku_studio_launch","ability_studio_launch","seikaku_studio_check_update"}
 s=object.__new__(engine.Session)
 s.catalog=[dict(model=k,inputModalities=['image'],supportedReasoningEfforts=[dict(reasoningEffort='low')]) for k in engine.MODELS.values()]
 s.preferred=None

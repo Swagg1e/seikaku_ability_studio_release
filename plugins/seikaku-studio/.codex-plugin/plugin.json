@@ -1,6 +1,6 @@
 {
   "name": "seikaku-studio",
-  "version": "2.8.1",
+  "version": "2.8.2",
   "description": "Seikaku Studio 与 Ability Studio 共用一个窗口。通用级能力练习适用于各类获准的网测模拟，自动识别数量、言语、逻辑、图形、空间等题型。切换到性格练习时独立保留窗口、进度和模型。",
   "skills": "./skills/",
   "interface": {

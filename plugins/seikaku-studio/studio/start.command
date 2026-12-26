@@ -11,6 +11,10 @@ mkdir -p "$root"
 # A pinned leaf is local to this installation. Never silently switch a
 # pinned or previously certificate-signed app back to ad hoc identity.
 pin="$root/SigningIdentity"
+if [[ ! -e "$pin" && ! -L "$pin" ]]; then
+   /usr/bin/python3 -IB "$PWD/configure_signing.py" >&2
+fi
+[[ -f "$pin" ]] || { echo "缺少发布版签名配置，已停止安装。" >&2; exit 1; }
 typeset -a signing verify
 signing=(--sign -)
 verify=(--verify --strict)
