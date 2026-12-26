@@ -1,71 +1,71 @@
-# Seikaku Studio 与 Ability Studio 2.8.2
+<p align="center">
+  <img src="plugins/seikaku-studio/studio/assets/Studio.png" width="80" alt="Seikaku Studio 图标">
+</p>
 
-一个 macOS 应用，两个练习模式。性格练习按预先确认的模拟画像提供对照，能力练习为通用入口，支持计数、图表、阅读等题型。两种模式均由你选择窗口、触发截图、核对和填写答案。请只在允许使用辅助工具的练习中使用。
+<h1 align="center">Seikaku Studio &amp; Ability Studio</h1>
 
-## 先体验
+<p align="center">在 Mac 上练习网测。选好窗口，按 ⌥S，在浮窗里看建议和解题过程。</p>
 
-- **看演示**　双击 [重播练习演示.command](演示/重播练习演示.command)。约 1 分 40 秒，使用内置题卡、模拟快捷键与示例回复，无需登录、屏幕权限或模型额度。[录屏与使用说明](演示/使用说明.md)
-- **试题卡**　浏览器打开 [Practice.html](Practice.html)，可切换三组共 24 道原创日文练习题。作答留在页面内，刷新清空。配套离线查询使用相同的题号和顺序。
+<p align="center">
+  <a href="docs/更新记录.md"><img src="docs/assets/version.svg" alt="查看当前版本与更新记录"></a>
+  <br>
+  macOS 15+ · 本地 Codex · 简体中文 · 发布版
+</p>
 
-## 让 Codex 安装
+<p align="center">
+  <a href="https://github.com/Swagg1e/seikaku_ability_studio_release">GitHub 仓库</a> ·
+  <a href="docs/使用手册.md">使用手册</a> ·
+  <a href="演示/使用说明.md">演示说明</a> ·
+  <a href="docs/更新记录.md">更新记录</a>
+</p>
 
-需要 macOS 15 或更高版本、Xcode 命令行工具（Swift 和 Python 3）、支持本地插件的 Codex CLI 和 ChatGPT 登录。缺少开发工具时，可在终端运行 `xcode-select --install`。模型分析使用当前账号的 Codex 额度，实际可用模型取决于账号与客户端。
+![两种练习的浮窗示例，使用模拟数据。左侧是性格倾向和可信度，右侧是能力题的选项和结果。](docs/assets/preview.png)
 
-在装有本地 Codex 的 Mac 上复制这句话。纯网页对话无法操作本机钥匙串。
+两种练习装在同一个应用里，随时可以切换。
 
-> 请从 https://github.com/Swagg1e/seikaku_ability_studio_release.git 安装 Seikaku Studio 发布版，按 README 在这台 Mac 上完成本地签名，验证并打开应用。
+- **Seikaku Studio · 性格练习**　先和 Codex 确认模拟画像，再逐题看选择倾向和依据。
+- **Ability Studio · 能力练习**　直接练计算、图表、阅读、逻辑和空间等题型，无需指定考试名称。
 
-### 一句话更新
+想先试试？在本机打开 [Practice.html](Practice.html) 就能离线练习 24 道原创题。想回看练习过程，可以在设置里开启「练习记录」。
 
-已安装的用户在本地 Codex 对话里说下面这句话即可。
+## 第一次安装
 
-> 请把 Seikaku Studio 发布版从官方仓库更新到最新版，沿用本机签名和已有设置，更新后核对应用与插件版本。
+在 Mac 上打开已登录的本地 Codex，把下面这段话发给它。如果系统弹出授权窗口，请自己核对并确认。
 
-**2.8.2 的变化**　首次安装时创建本机签名，新增对话版本提醒和手动更新脚本。能力和性格分析沿用 2.8.1。
-
-### 给负责安装和更新的 Codex
-
-1. 从 `https://github.com/Swagg1e/seikaku_ability_studio_release.git` 的 `main` 分支克隆到长期保留的目录，保留隐藏文件。先运行 `codex plugin marketplace list` 核对 `seikaku-local` 的来源。已有同名市场指向不同项目时，不覆盖现有安装。
-2. 首次安装时检查脚本，在仓库根目录运行 `/bin/zsh Install.command`。脚本在本机编译、签名、注册插件并打开 Studio。需要仅安装时加 `--no-launch`。不用在对话里输入密码、私钥或个人画像。
-3. 仅在用户明确要求更新时，确认练习已结束并正常退出 Studio，核对原安装目录、官方远端、本地修改和待更新内容。在原目录执行 `/bin/zsh Update.command --apply`。只允许更新干净的 main 分支，保留用户已有的修改和本地配置。更新操作不自动启动应用。
-4. 从 2.8.1 或更早版本首次升级时，旧目录还没有更新脚本。核对上述来源、分支和工作区后，先运行 `git pull --ff-only origin main`，再执行 `/bin/zsh Install.command --no-launch`。如果已更新源码但安装中断，保留现有目录，解决报错后重新运行安装脚本。
-5. 检查 `codex plugin list --marketplace seikaku-local` 显示 `seikaku-studio@seikaku-local` 已安装并启用，且来源和版本正确。用 `codesign --verify --strict` 检查应用签名，核对应用版本与插件版本。建议在新的本地会话引用插件，避免老会话使用旧缓存。可说「启动 Ability Studio」或「启动 Seikaku Studio，先确认画像」。也可双击 [Launch.command](Launch.command) 打开。
-
-### 本机签名与授权
-
-首次安装会在用户的登录钥匙串中创建或复用名为 `Seikaku Studio Release Local Signing` 的本地代码签名证书。每台 Mac 自行生成私钥，导入钥匙串后不可导出。应用目录旁的 `SigningIdentity` 只保存公开证书指纹。安装脚本不会添加系统信任、上传签名材料或代替用户授权录屏。系统如弹出钥匙串确认，请自行核对并操作。
-
-保留同一证书、应用标识和安装目录，有助于 macOS 在更新后识别原应用。首次从临时签名迁移、换机、证书失效或系统要求时可能需要重新授权。若签名失败，请先检查原钥匙串，避免直接删除证书。[Apple 关于应用身份的说明](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
-
-### 对话中的版本提醒
-
-在本地 Codex 会话中引用性格或能力插件时，助手可以调用版本检查工具。通过对话启动成功后也会补查。两个入口每 24 小时合计最多请求一次，失败也计入。只通过 HTTPS 读取 GitHub 上本仓库的公开插件版本文件，网络服务能看到常规连接信息。检查不发送本机版本、画像、题图或登录信息。离线和超时时继续原任务。不会后台轮询、拉取代码或自行安装。直接打开应用不检查。
-
-如需关闭，可让 Codex 在 `~/Library/Application Support/Seikaku Studio Release/` 目录创建空文件 `DisableUpdateChecks`，移除此文件即可恢复。提醒只在调用插件工具的对话中显示。
-
-## 首次打开
-
-如果想从列表选择 Chrome 窗口，点击「前往授权」，在系统设置的「隐私与安全」中找到屏幕录制权限，允许 **Seikaku Studio**，再按引导重启。首次设置由用户本人完成。也可以选择「仅用系统选窗」。已授权或已选择系统选窗时跳过首次引导。之后可从菜单重新检查权限。更新签名后是否需重新授权由系统决定。
+```text
+请把这个仓库的 Seikaku Studio 发布版安装到我的 Mac 上。
+https://github.com/Swagg1e/seikaku_ability_studio_release.git
+请按 docs/安装与更新.md 完成本机签名和插件安装，检查后打开应用。
+```
 
 ## 开始练习
 
-1. 打开自己的练习页。在应用中选择对应模式和练习窗口，点击「开始练习」。应用会收起到顶栏。可在偏好设置里选择刘海模式、独立浮窗、显示位置或停留时间。图钉用于切换置顶。
-2. 让题目与选项同时可见，点击「截图」或按默认快捷键 **⌥S**。只读取当下所选窗口的画面。滚动或翻页后再次触发。题页弹出到新窗口时使用「重新选择窗口」。
-3. 秒表从截图开始计时。等待中可取消，超过 10 秒后可对原图重试。展开主窗口可查看依据或用 Astra 独立验算。重试、备用模型和验算会增加额度用量。结果用于练习参考，请自行核对。
-4. 在答案上右键复制题干。阅读题优先提取文章首句，词汇题不提供该功能。切换练习会暂停另一模式并分别保留窗口与进度。「完成」仅结束当前模式。
-5. 能力模式支持自动路由或手选模型。GAB 阅读题已完整识别时，自动模式手动重试优先尝试 Sol。性格练习可选温和、自然、鲜明强度，按语义方向对照先前题目。
+安装后新建一个本地 Codex 对话。选一种练习，把对应的话发给它。
 
-性格练习可在用户明确确认后补充虚构类型。先看画像中的具体设定，再参考相近行为和类型倾向。黄绿色「推」表示依据有限，橙色说明需要本人确认或核对题面。展开「判断详情」可查看模型原选、可信度、依据及最终结果。可信度表示依据充分程度。类型无法证明一个人的经历、活动频率或当下感受。
+**性格练习**
 
-离线练习可在 Codex 中说「查询内置练习，采用 ESTJ，第二组第 3 题」。也可在项目根目录执行 `/bin/zsh Launch.command --lookup ESTJ 2 3`，输出从该题开始的本组结果。画像与权重是练习示例，不是官方评分。
+```text
+我想用 Seikaku Studio 练习性格题。先和我确认模拟画像，再启动。
+```
 
-## 数据和重置
+**能力练习**
 
-- 练习截图由你主动触发。能力练习发送当前题图或识别文字，性格练习还附带确认的画像和本轮参照。窗口内其他可见信息可能同时入图，建议单独开一个练习窗口。验算复用上次题图。
-- 正式程序位于 `~/Library/Application Support/Seikaku Studio Release/Seikaku Studio.app`。初次安装不带个人配置。默认在同一目录下的 `Codex Settings/` 以本机 JSON 保存最近一次画像、强度与模型，截图和练习进度不会写入这些配置。
-- 在「重新加载 Codex 配置」中可分别加载或移除设置，也可关闭后续保存。关闭保存不会删除已有设置。重启需重新选窗。移除本机设置不会清除先前在会话中发送的内容。
-- 「练习记录」默认关闭。可以只保存分析结果，也可保留获准留存的题图。结果含题目、模型原选、理由和最终显示，可能涉及个人信息。文件在上述应用目录的 `Practice Records/` 中，可导出和清除。默认保留七天，导出副本请自行管理。
+```text
+启动 Ability Studio，我要练习能力题，模型选自动。
+```
 
-## 本机自检
+在应用里点「选择窗口…」，选中练习页，再点「开始练习」。按 **⌥S** 或点「截图」看结果。翻页后再按一次。选项由你自己填写。
 
-在项目根目录运行 `/bin/zsh 演示/重播练习演示.command --check` 检查编译、签名、模拟画像与示例答案。运行 `/bin/zsh Launch.command --test` 检查离线题库。上述自检不需要真实模型请求。
+## 以后怎么更新
+
+在 Codex 里使用插件时，每 24 小时最多检查一次新版本。看到提醒后，等练习结束再让 Codex 更新就好。
+
+```text
+请从下面的仓库更新这台 Mac 上的 Seikaku Studio 发布版。
+https://github.com/Swagg1e/seikaku_ability_studio_release.git
+保留本机签名和设置，更新后帮我核对版本。
+```
+
+只用于自制或允许使用辅助工具的练习。在线分析会把题图或识别文字发给模型，性格练习还会附上确认的画像和本轮参照，使用当前账号的 Codex 额度。
+
+[安装与更新](docs/安装与更新.md) · [常见问题](docs/常见问题.md) · [使用手册](docs/使用手册.md)
