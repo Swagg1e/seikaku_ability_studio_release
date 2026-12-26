@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seikaku Studio"
+  short_description: "与用户确认性格模拟画像，在选定窗口按快捷键截图并显示建议"
+  default_prompt: "用 $seikaku-studio 和我确认玉手箱练习的模拟画像，确认后再启动。"

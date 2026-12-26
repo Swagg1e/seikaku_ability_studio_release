@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "seikaku-studio": {
+      "command": "/usr/bin/python3",
+      "cwd": "./studio",
+      "args": ["-IB", "plugin.py"]
+    }
+  }
+}

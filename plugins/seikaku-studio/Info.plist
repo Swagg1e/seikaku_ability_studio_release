@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>SeikakuBank</string>
+<key>CFBundleName</key><string>Seikaku Studio Bank</string>
+<key>CFBundleIdentifier</key><string>local.studio.seikakubank</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>2.0.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+</dict></plist>

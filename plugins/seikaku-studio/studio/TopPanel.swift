@@ -1,0 +1,198 @@
+import SwiftUI
+import QuartzCore
+
+// No global pointer or keyboard monitor. The small idle lip is the only
+// interactive area after the panel retracts, including on stacked displays.
+private final class HoverHost:NSHostingView<Island> {
+    private var area:NSTrackingArea?
+    var hover:((Bool)->Void)?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        // .inVisibleRect follows the view through each animation frame. Replacing
+        // this area during layout can generate a spurious exit under the cursor.
+        guard area==nil else {return}
+        let next=NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self,userInfo:nil)
+        area=next;addTrackingArea(next)
+    }
+    override func mouseEntered(with event:NSEvent) {
+        if event.trackingArea === area {hover?(true)} else {super.mouseEntered(with:event)}
+    }
+    override func mouseExited(with event:NSEvent) {
+        if event.trackingArea === area {hover?(false)} else {super.mouseExited(with:event)}
+    }
+    override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
+}
+
+final class TopPanel:NSPanel {
+    override var canBecomeKey:Bool {false}
+    override var canBecomeMain:Bool {false}
+    override func constrainFrameRect(_ frameRect:NSRect,to screen:NSScreen?)->NSRect {frameRect}
+    private let model:Practice
+    private let surface=IslandSurface()
+    private var animation:Task<Void,Never>?
+    private var dismissal:Task<Void,Never>?
+    private var monitor:Task<Void,Never>?
+    private var previous:Event?
+    private var fallback:NSScreen?
+    private var deadline:TimeInterval?
+    private var remaining:TimeInterval?
+    private(set) var hovering=false
+    private(set) var folded=false
+    private(set) var anchor:PanelAnchor?
+    private(set) var running=false
+    private var destination=NSRect.zero
+    private var event:Event {
+        Event(busy:model.busy,review:model.review.working,answer:model.hasAnswer,failed:model.failed || model.review.error != nil,
+              shot:model.captured,exercise:model.exercise,hold:model.holdResults,dwell:model.panel[model.exercise],mode:model.panel.mode)
+    }
+    private struct Event:Equatable {
+        let busy,review,answer,failed:Bool
+        let shot:Int
+        let exercise:Exercise
+        let hold:Bool
+        let dwell:Dwell
+        let mode:PanelMode
+    }
+    init(model:Practice) {
+        self.model=model
+        super.init(contentRect:NSRect(x:0,y:0,width:456,height:42),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        title=model.exercise.appName+" · 截图"
+        isOpaque=false;backgroundColor = .clear
+        isReleasedWhenClosed=false;hidesOnDeactivate=false
+        isExcludedFromWindowsMenu=false
+        let host=HoverHost(rootView:Island(model:model,surface:surface))
+        host.sizingOptions=[]
+        host.hover={ [weak self] inside in self?.setHover(inside) }
+        contentView=host
+    }
+    func present(_ screen:NSScreen?) {
+        stopTasks()
+        running=true;fallback=screen;previous=nil;anchor=nil
+        folded=false;hovering=false
+        updateAnchor()
+        guard let anchor else {return}
+        let seed=anchor.attached ? NSSize(width:anchor.lip,height:5):NSSize(width:360,height:30)
+        setFrame(rect(seed),display:false)
+        alphaValue=1
+        orderFrontRegardless()
+        sync()
+        monitor=Task { [weak self] in
+            while !Task.isCancelled {
+                do {try await Task.sleep(nanoseconds:900_000_000)} catch {return}
+                guard let self,self.running else {return}
+                if self.model.panel.monitor == .source && NSScreen.screens.count>1 {self.updateAnchor()}
+            }
+        }
+    }
+    private func stopTasks() {
+        dismissal?.cancel();monitor?.cancel();animation?.cancel()
+        dismissal=nil;monitor=nil;animation=nil;remaining=nil;deadline=nil
+    }
+    func dismiss(animated:Bool=false) {
+        stopTasks()
+        running=false;hovering=false;previous=nil
+        guard animated,isVisible,model.panel.motion,let anchor else {
+            orderOut(nil);alphaValue=1;return
+        }
+        let end=NSSize(width:anchor.attached ? anchor.lip:340,height:anchor.attached ? 4:24)
+        move(to:rect(end),seconds:0.26,closing:true)
+    }
+    func updateAnchor() {
+        guard running,let screen=PanelAnchor.resolve(model.panel.monitor,target:model.target,fallback:fallback) else {return}
+        let next=PanelAnchor.forScreen(screen,mode:model.panel.mode)
+        guard anchor != next else {return}
+        let first=anchor==nil
+        anchor=next
+        surface.attached=next.attached
+        hasShadow = !next.attached
+        if !first {
+            hovering=false;folded=false
+            schedule()
+            resize(seconds:0)
+        }
+    }
+    func sync() {
+        guard running else {return}
+        updateAnchor()
+        let state=event
+        let start=previous==nil
+        if previous != state {
+            previous=state
+            folded=false
+            schedule()
+        }
+        resize(seconds:start ? 0.34:(state.busy ? 0.15:0.28))
+    }
+    func setHover(_ inside:Bool) {
+        guard running,inside != hovering else {return}
+        hovering=inside
+        if inside {
+            if let deadline {remaining=max(0.45,deadline-CACurrentMediaTime())}
+            else if folded {remaining=0.65}
+            dismissal?.cancel();deadline=nil
+            if folded {folded=false;resize(seconds:0.2)}
+        } else {
+            // Tolerate brief exits when a shrinking window moves below the pointer.
+            schedule(delay:remaining)
+        }
+    }
+    private func schedule(delay:TimeInterval?=nil) {
+        dismissal?.cancel();deadline=nil;remaining=nil
+        let e=event
+        guard !e.busy else {return}
+        if e.answer && (e.hold || e.dwell == .always) {return}
+        let time=delay ?? (e.failed ? 6:(e.answer ? Double(e.dwell.rawValue):1.6))
+        guard !hovering else {remaining=time;return}
+        deadline=CACurrentMediaTime()+time
+        dismissal=Task { [weak self] in
+            do {try await Task.sleep(nanoseconds:UInt64(time*1e9))} catch {return}
+            guard let self,self.running,!self.hovering,!self.model.busy else {return}
+            self.deadline=nil;self.remaining=nil
+            self.folded=true
+            self.resize(seconds:0.30)
+        }
+    }
+    private func rect(_ size:NSSize)->NSRect {
+        guard let anchor else {return .zero}
+        return NSRect(x:(anchor.center-size.width/2).rounded(),y:anchor.top.rounded(.up)-size.height,width:size.width,height:size.height)
+    }
+    private func resize(seconds:Double) {
+        guard let anchor else {return}
+        let open=Island.size(model,attached:anchor.attached)
+        let shut=anchor.attached ? NSSize(width:anchor.lip,height:6):NSSize(width:456,height:42)
+        let target=rect(folded ? shut:open)
+        if target==destination && model.panel.motion && animation != nil && seconds>0 {return}
+        if target==frame && animation==nil {return}
+        move(to:target,seconds:seconds)
+    }
+    // Animate only the small panel bounds. The top edge never moves, and no
+    // transparent window is left covering the page at the end of the transition.
+    private func move(to toFrame:NSRect,seconds:Double,closing:Bool=false) {
+        animation?.cancel();animation=nil;destination=toFrame
+        guard seconds>0,model.panel.motion else {
+            setFrame(toFrame,display:true)
+            if closing {orderOut(nil)}
+            return
+        }
+        let from=frame,begin=CACurrentMediaTime()
+        animation=Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else {return}
+                let t=min(1,(CACurrentMediaTime()-begin)/seconds)
+                if t>=1 {
+                    self.setFrame(toFrame,display:true)
+                    if closing {self.orderOut(nil);self.alphaValue=1}
+                    self.animation=nil
+                    return
+                }
+                let u=t-1
+                let factor=from.height>toFrame.height ? 1+u*u*u : 1+2.15*u*u*u+1.15*u*u
+                let size=NSSize(width:(from.width+(toFrame.width-from.width)*factor).rounded(),
+                                height:(from.height+(toFrame.height-from.height)*factor).rounded())
+                self.setFrame(self.rect(size),display:true)
+                if closing {self.alphaValue=1-t}
+                do {try await Task.sleep(nanoseconds:15_000_000)} catch {return}
+            }
+        }
+    }
+}

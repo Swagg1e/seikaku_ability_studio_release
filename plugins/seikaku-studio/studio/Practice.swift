@@ -1,0 +1,463 @@
+import SwiftUI
+import ScreenCaptureKit
+
+// Monotonic elapsed time belongs to a capture, not to a view or a worker.
+struct CaptureWatch {
+    static let slowAfter=10
+    private var started:TimeInterval?
+    private var frozen:TimeInterval=0
+    private var attempted:TimeInterval=0
+    private var now:TimeInterval {ProcessInfo.processInfo.systemUptime}
+    var elapsed:TimeInterval {started.map{max(0,now-$0)} ?? frozen}
+    var seconds:Int {Int(elapsed)}
+    var slow:Bool {seconds>=Self.slowAfter}
+    var retryDue:Bool {started != nil && now-attempted>=Double(Self.slowAfter)}
+    mutating func start() {attempted=now;started=attempted}
+    mutating func retry() {attempted=now}
+    mutating func stop() {frozen=elapsed;started=nil}
+    static func display(_ seconds:Int)->String {String(format:"%02d:%02d",seconds/60,seconds%60)}
+}
+
+@MainActor
+final class Practice:ObservableObject {
+    @Published private(set) var context:Profile
+    @Published private(set) var exercise:Exercise
+    @Published private(set) var selectedModel:PracticeModel
+    private var choices=[Exercise:PracticeModel]()
+    var isAbility:Bool {exercise == .ability}
+    var hasPortrait:Bool {context.ability != true && context.ready}
+    var ready:Bool {isAbility || hasPortrait}
+    @Published var showingPreferences=false
+    @Published var panel:PanelPreferences {
+        didSet {if panel != oldValue {panel.save(settings)}}
+    }
+    @Published var holdResults=false
+    @Published private(set) var failed=false
+    var hasAnswer:Bool {reply?.items.isEmpty==false}
+    var canSwitch:Bool {!busy && !picking && !showingWindowList && !showingSettings && !showingPreferences}
+    var canCapture:Bool {canSwitch && active && target != nil}
+    var canVerify:Bool {canSwitch && active && preview != nil}
+    struct ReviewState {
+        var tiles=0
+        var result:Reply?
+        var error:String?
+        var working=false
+    }
+    @Published private(set) var review=ReviewState()
+    @Published var showingSettings=false
+    @Published var configNote:String?
+    @Published var rememberSettings:Bool {
+        didSet {settings.set(!rememberSettings,forKey:"disableCodexSave")}
+    }
+    let store:ConfigurationStore
+    func remember(_ profile:Profile) {
+        guard rememberSettings else {return}
+        do {try store.save(profile);configNote=nil}
+        catch {configNote="本次设置已应用，但未能保存到本机。"}
+    }
+    func restore(_ mode:Exercise) throws {
+        guard let p=try store.read(mode) else {throw Failure(error:"本机没有此配置，请在 Codex 会话重新发送")}
+        try receive(p)
+        configNote=nil
+        status=target==nil ? "已加载 Codex 配置，请选择窗口":"已加载 Codex 配置 · 未截图"
+    }
+    // The other tab can retain its own source and results, never a running worker or hotkey.
+    private struct SavedPractice {
+        var watch=CaptureWatch()
+        var holdResults=false
+        var failed=false
+        var target:TargetWindow?
+        var active=false
+        var status="选择一个独立的练习窗口"
+        var shortcut=Shortcut.option
+        var reply:Reply?
+        var history=PracticeHistory()
+        var captured=0,submitted=0,reuse=0
+        var preview:NSImage?
+        var review=ReviewState()
+        var cache=[String:Reply]()
+        var order=[String]()
+    }
+    private var other=SavedPractice()
+    func paused(_ tab:Exercise)->Bool {tab != exercise && other.active}
+    var models:[PracticeModel] {PracticeModel.allCases.filter{isAbility || $0 != .auto}}
+    func selectModel(_ next:PracticeModel) {
+        guard canSwitch,models.contains(next),next != selectedModel else {return}
+        selectedModel=next
+        choices[exercise]=next
+        clearCurrent()
+        if active {status="已切换到\(next.title)，请重新截图"}
+    }
+    func selectExercise(_ next:Exercise) {
+        guard canSwitch,exercise != next else {return}
+        let saved=SavedPractice(watch:watch,holdResults:holdResults,failed:failed,target:target,active:active,status:status,shortcut:shortcut,
+            reply:reply,history:history,captured:captured,submitted:submitted,reuse:reuse,
+            preview:preview,review:review,cache:cache,order:order)
+        releaseResources()
+        choices[exercise]=selectedModel
+        exercise=next
+        selectedModel=choices[next] ?? (isAbility ? .auto:(hasPortrait ? context.preferred ?? .terra:.terra))
+        target=other.target;shortcut=other.shortcut;active=other.active
+        holdResults=other.holdResults;failed=other.failed
+        status=other.status;reply=other.reply;history=other.history
+        captured=other.captured;submitted=other.submitted;reuse=other.reuse
+        preview=other.preview;review=other.review;cache=other.cache;order=other.order
+        watch=other.watch
+        other=saved
+        if active && target != nil {
+            arm()
+            status=keyBound ? "已恢复练习 · 等待截图":"快捷键被占用，请点击截图"
+        }
+        compact?(false)
+    }
+    // Both chat tools can activate the existing window. Never overwrite an in-progress portrait.
+    func receive(_ profile:Profile) throws {
+        guard profile.ready else {throw Failure(error:"启动设置无效，请重新确认")}
+        guard !busy,!picking,!showingWindowList,!showingPreferences else {throw Failure(error:"请先关闭偏好设置、完成选窗或等待分析结束")}
+        let incoming:Exercise=profile.ability == true ? .ability:.personality
+        if incoming == .personality {
+            let changed = !hasPortrait || context.forAnalysis != profile.forAnalysis
+            if changed && ((exercise == incoming && active) || paused(incoming)) {
+                throw Failure(error:"请先完成当前性格练习，再更新画像。原有练习已保留。")
+            }
+            context=profile
+            intensity=profile.intensity ?? .natural
+        }
+        showingSettings=false
+        selectExercise(incoming)
+        selectModel(profile.preferred ?? (isAbility ? .auto:.terra))
+        if !active {
+            status=target==nil ? "选择一个独立的练习窗口":"已选择窗口，开始前不会截图"
+        }
+    }
+    @Published var intensity:Intensity
+    @Published var shortcut=Shortcut.option
+    private let settings:UserDefaults
+    @Published var pinned:Bool {
+        didSet {settings.set(pinned,forKey:"pinWindows")}
+    }
+    @Published private(set) var showingWindowList=false
+    @Published private(set) var active=false
+    @Published private(set) var busy=false {
+        didSet {if !busy {watch.stop();pending=nil}}
+    }
+    @Published private(set) var picking=false
+    @Published private(set) var target:TargetWindow?
+    @Published private(set) var keyBound=false
+    @Published private(set) var status="选择一个独立的练习窗口"
+    @Published private(set) var reply:Reply?
+    @Published private(set) var history=PracticeHistory()
+    @Published private(set) var captured=0
+    @Published private(set) var submitted=0
+    @Published private(set) var reuse=0
+    @Published var copyHint:String?
+    var copyTask:Task<Void,Never>?
+    var stemLines:[QuestionStem.Line]?
+    @Published private(set) var preview:NSImage? {
+        didSet {
+            copyTask?.cancel();copyTask=nil
+            copyHint=nil;stemLines=nil
+        }
+    }
+    var presented:Reply? {reply?.displayed(intensity)}
+    private let picker=PracticePicker()
+    private let key=CaptureKey()
+    private var bridge:AnalysisPipe?
+    private var generation=0
+    private var cache=[String:Reply]()
+    private var lastReading:ReadingScan?
+    @Published private(set) var watch=CaptureWatch()
+    private var pending:Snapshot?
+    var analyzing:Bool {busy && !review.working}
+    var canRetry:Bool {analyzing && pending != nil && watch.retryDue}
+    var prefersSolOnRetry:Bool {
+        isAbility && selectedModel == .auto && pending?.reading?.input.format == "gab"
+    }
+    private func interrupt() {
+        generation+=1
+        job?.cancel();job=nil
+        bridge?.stop();bridge=nil
+    }
+    func cancelAnalysis() {
+        guard analyzing else {return}
+        interrupt()
+        busy=false
+        status="本题已取消 · 可重新截图"
+    }
+    func retryAnalysis() {
+        guard canRetry,let snap=pending else {return}
+        interrupt()
+        watch.retry()
+        do {
+            try analyze(snap,generation,retry:true)
+            if busy {status=prefersSolOnRetry ? "正在重试原题 · 优先 Sol…":"正在重试原题…"}
+        } catch {fail(error)}
+    }
+    private var order=[String]()
+    private var job:Task<Void,Never>?
+    var makePipe:() throws->AnalysisPipe={try Bridge()}
+    var compact:((Bool)->Void)?
+    var setKey:((Shortcut,@escaping ()->Void)->Bool)?
+    var releaseKey:(()->Void)?
+    var onFinish:(()->Void)?
+    var name:String {
+        if isAbility {return "能力"}
+        let first=context.profile.components(separatedBy:" · ").first ?? ""
+        return first.count<=10 && !first.contains("\n") ? first:"Seikaku"
+    }
+    init(_ profile:Profile,settings:UserDefaults = .standard,store:ConfigurationStore = .local) {
+        context=profile
+        exercise=profile.ability==true ? .ability:.personality
+        selectedModel=profile.preferred ?? (profile.ability==true ? .auto:.terra)
+        self.settings=settings
+        panel=PanelPreferences.load(settings)
+        self.store=store
+        rememberSettings = !settings.bool(forKey:"disableCodexSave")
+        pinned=settings.object(forKey:"pinWindows") as? Bool ?? true
+        intensity=profile.intensity ?? .natural
+    }
+    private var beforePicker=""
+    func chooseWindow(list:Bool?=nil) {
+        guard ready,canSwitch else {return}
+        beforePicker=status
+        if active {releaseResources()}
+        picking=true
+        if list ?? CGPreflightScreenCaptureAccess() {showingWindowList=true}
+        else {selectWindow()}
+    }
+    func cancelPicker(_ text:String="已取消窗口选择") {
+        guard picking else {return}
+        generation+=1
+        showingWindowList=false;picking=false
+        picker.stop()
+        status=target==nil ? text:beforePicker
+        if active && target != nil {
+            arm()
+            if !keyBound {status="快捷键被占用，请点击截图"}
+        }
+    }
+    func selectWindow() {
+        guard ready,picking else {return}
+        showingWindowList=false
+        picker.stop()
+        status="请在系统选择器中点选练习窗口"
+        let ticket=generation
+        picker.pick { [weak self] window,text in
+            guard let self,self.generation==ticket,self.picking else {return}
+            if let window {self.bind(window)} else {self.cancelPicker(text)}
+        }
+    }
+    func bind(_ window:TargetWindow) {
+        guard ready,!busy,!showingSettings,(!active || picking) else {return}
+        generation+=1
+        showingWindowList=false;picking=false
+        target=window
+        if active {
+            clearCurrent()
+            arm()
+            status=keyBound ? "已换窗口 · 等待截图":"已换窗口，请点击截图"
+            return
+        }
+        status="已选择窗口，开始前不会截图"
+    }
+    private func clearCurrent() {
+        watch=CaptureWatch()
+        failed=false
+        lastReading=nil
+        cache.removeAll();order.removeAll()
+        reply=nil;preview=nil;reuse=0;review=ReviewState()
+    }
+    func start() {
+        guard !active,canSwitch,target != nil,ready else {return}
+        showingWindowList=false
+        generation+=1
+        active=true
+        arm()
+        status=keyBound ? "等待截图":"快捷键被占用，请点击截图"
+        compact?(true)
+    }
+    private var binding=0
+    private func arm() {
+        binding+=1
+        let token=binding
+        let read:()->Void={ [weak self] in
+            guard let self,self.binding==token else {return}
+            self.readOnce()
+        }
+        keyBound=setKey?(shortcut,read) ?? key.bind(shortcut,read)
+        // Warm up the transport only. No capture, profile or request on start.
+        bridge=try? makePipe()
+        bridge?.warm()
+    }
+    private func releaseResources() {
+        lastReading=nil
+        generation+=1
+        binding+=1
+        key.clear()
+        if keyBound {releaseKey?()}
+        keyBound=false
+        job?.cancel();job=nil
+        bridge?.stop();bridge=nil
+        picker.stop()
+    }
+    func finish() {
+        releaseResources()
+        target=nil
+        active=false;busy=false;picking=false;holdResults=false
+        showingWindowList=false
+        clearCurrent();history=PracticeHistory()
+        captured=0;submitted=0
+        status="练习已完成，已释放窗口和快捷键"
+    }
+    func readOnce() {
+        guard ready,canCapture,let target else {return}
+        generation+=1
+        let ticket=generation
+        failed=false;busy=true;reply=nil;preview=nil;reuse=0;review=ReviewState()
+        status="正在截图…"
+        watch.start()
+        captured+=1
+        job=Task { [weak self] in
+            guard let self,self.generation==ticket else {return}
+            let frame:CGImage
+            do {frame=try await target.capture()}
+            catch {
+                guard self.generation==ticket else {return}
+                self.releaseResources()
+                self.target=nil;self.busy=false;self.clearCurrent()
+                self.status="窗口不可用，请重新选择。已保留进度"
+                self.compact?(false)
+                return
+            }
+            guard self.generation==ticket else {return}
+            self.status="提取可见题目…"
+            do {
+                let ability=self.isAbility
+                let previous=self.lastReading
+                let snap=try await Task.detached(priority:.userInitiated) {
+                    try Snapshot.extract(frame,chrome:target.chrome,ability:ability,previous:previous)
+                }.value
+                guard self.generation==ticket else {return}
+                self.lastReading=snap.reading
+                try self.analyze(snap,ticket)
+            } catch {
+                guard self.generation==ticket else {return}
+                self.fail(error)
+            }
+        }
+    }
+    private func fail(_ error:Error) {
+        failed=true;busy=false
+        status=error.localizedDescription
+        onFinish?()
+    }
+    private func analyze(_ snap:Snapshot,_ ticket:Int,retry:Bool=false) throws {
+        let keys=snap.keys
+        let missing=keys.indices.filter{cache[keys[$0]]==nil}
+        reuse=keys.count-missing.count
+        let all=try snap.compose(Array(keys.indices))
+        preview=NSImage(cgImage:all,size:.zero)
+        review.tiles=snap.grouped ? keys.count:0
+        if missing.isEmpty,let prior=cache[keys[0]] {
+            var result=prior
+            result.items=keys.flatMap{cache[$0]?.items ?? []}
+            result.seconds=watch.elapsed
+            reply=result;busy=false
+            status="\(result.modelTitle) · \(result.items.count) 题 · 本地复用"
+            onFinish?();return
+        }
+        let cg=try missing.count==keys.count ? all:snap.compose(missing)
+        guard let png=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
+              png.count<=9*1024*1024 else {throw Failure(error:"图片过大，请缩小练习窗口")}
+        if bridge==nil {bridge=try makePipe()}
+        submitted+=1
+        if let reading=snap.reading {
+            status=reading.reused ? "正文已复用 · 判断新设问…":"正在分析阅读题…"
+        } else {status=snap.grouped ? "正在分析 \(missing.count) 题…":"正在分析截图…"}
+        let prompt=Prompt(context:isAbility ? Profile(company:"",profile:""):context.forAnalysis,
+                          png:png,history:isAbility ? [:]:history.hints,preferred:selectedModel,
+                          tiles:snap.grouped ? missing.count:0,ability:isAbility,reading:snap.reading?.input,retry:retry)
+        let grouped=snap.grouped
+        pending=snap
+        bridge?.send(prompt){[weak self] result in
+            guard let self,ticket==self.generation,self.active,self.analyzing else {return}
+            do {
+                let raw=try result.get()
+                self.submitted+=max(0,(raw.attempts ?? 1)-1)
+                if grouped && raw.items.count != missing.count {throw Failure(error:"题数不一致，请重新截图")}
+                var pages=keys.map{self.cache[$0]?.items ?? []}
+                for (offset,i) in missing.enumerated() {pages[i]=grouped ? [raw.items[offset]]:raw.items}
+                let ids=pages.flatMap{$0.map(\.id)}
+                guard Set(ids).count==ids.count else {throw Failure(error:"题号重复，请重新截图")}
+                if grouped {
+                    let numbers=ids.compactMap(Int.init)
+                    guard numbers.count==ids.count, numbers==numbers.sorted() else {
+                        throw Failure(error:"合并后题号顺序不符，请重截")
+                    }
+                }
+                var final=raw
+                for (offset,i) in missing.enumerated() {
+                    var part=raw
+                    if grouped {part.items=[raw.items[offset]]}
+                    let checked=self.isAbility ? part:self.history.check(part)
+                    pages[i]=checked.items
+                    if !checked.items.isEmpty && !checked.items.contains(where:\.review) {
+                        self.cache[keys[i]]=checked
+                        self.order.append(keys[i])
+                        if self.order.count>320 {self.cache.removeValue(forKey:self.order.removeFirst())}
+                    }
+                }
+                final.items=pages.flatMap{$0}
+                final.seconds=self.watch.elapsed
+                self.reply=final;self.failed=ids.isEmpty;self.busy=false
+                let reused=raw.attempts==2 ? " · 复核":(self.reuse>0 ? " · 复用 \(self.reuse)":"")
+                self.status=ids.isEmpty ? "未读到完整题目，请调整后重截":
+                    "\(final.modelTitle) · \(ids.count) 题"+reused
+                self.onFinish?()
+            } catch {
+                self.bridge?.stop(); self.bridge=nil
+                self.fail(error)
+            }
+        }
+    }
+    // Re-analyze the complete last image, including cached tiles, without any live capture.
+    func verify() {
+        guard canVerify,let image=preview else {return}
+        generation+=1
+        let ticket=generation
+        review=ReviewState(tiles:review.tiles,working:true)
+        busy=true
+        status="Astra 正在独立验算…"
+        do {
+            guard let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                  let data=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
+                  data.count<=9*1024*1024 else {throw Failure(error:"验算图片过大，请缩小窗口后重截")}
+            if bridge==nil {bridge=try makePipe()}
+            let prompt=Prompt(context:isAbility ? Profile(company:"",profile:""):context.forAnalysis,
+                              png:data,history:[:],preferred:.astra,tiles:review.tiles,ability:isAbility,verify:true)
+            submitted+=1
+            bridge?.send(prompt){ [weak self] response in
+                guard let self,self.generation==ticket,self.active,self.review.working else {return}
+                do {
+                    let result=try response.get()
+                    guard result.modelTitle=="Astra",!result.items.isEmpty,
+                          Set(result.items.map(\.id)).count==result.items.count else {
+                        throw Failure(error:"未获得可核对的 Astra 结果，请检查裁图")
+                    }
+                    self.review.result=result
+                    self.review.working=false;self.busy=false
+                    self.status="验算完成 · 原答案已保留"
+                    self.onFinish?()
+                } catch {self.endReview(error.localizedDescription)}
+            }
+        } catch {endReview(error.localizedDescription)}
+    }
+    func endReview(_ message:String="已取消验算") {
+        guard review.working else {return}
+        generation+=1
+        bridge?.stop();bridge=nil
+        busy=false;review.working=false;review.error=message
+        status="原答案已保留"
+        onFinish?()
+    }
+}

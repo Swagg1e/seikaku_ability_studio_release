@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ability Studio"
+  short_description: "截图识别计数、言语和逻辑选择题，查看原文依据或算式"
+  default_prompt: "用 $ability-studio 启动玉手箱能力模考练习，使用自动模型。"

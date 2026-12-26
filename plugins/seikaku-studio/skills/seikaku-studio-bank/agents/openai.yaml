@@ -1,0 +1,4 @@
+interface:
+  display_name: "Seikaku Studio · 离线练习"
+  short_description: "查询 24 道原创练习题的模拟倾向与依据"
+  default_prompt: "用 $seikaku-studio-bank 查询原创练习第二组第 3 题。"

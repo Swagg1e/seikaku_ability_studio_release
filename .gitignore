@@ -1,0 +1,21 @@
+.DS_Store
+*.app/
+*.zip
+*.log
+*.inspect.ndjson
+build/
+.build/
+__pycache__/
+*.py[cod]
+node_modules/
+.env
+.env.*
+auth.json
+.codex/
+Codex Settings/
+captures/
+/archive/
+/legacy/
+/verification/
+*.xlsx
+*.ips

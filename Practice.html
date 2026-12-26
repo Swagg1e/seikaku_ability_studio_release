@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Seikaku Studio · 練習問題</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.6 system-ui,sans-serif;color:#18343c;background:#f3f7f6;max-width:1050px;margin:0 auto;padding:3vw}
+header{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}h1{font-size:1.3rem;letter-spacing:.02em;margin:0 auto 0 0}
+strong,legend{color:#086558;font-weight:650}select{font:inherit;color:inherit;border:1px solid #bfcecd;border-radius:8px;padding:6px}
+article{background:white;padding:16px 22px;border-bottom:1px solid #e7eeed}article:first-child{border-radius:14px 14px 0 0}
+article:last-child{border-radius:0 0 14px 14px}fieldset{border:0;padding:0;margin:0;min-width:0}
+legend{font-size:.88rem;float:left;min-width:4em}section{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px}
+aside{display:flex;flex-wrap:wrap;gap:8px 18px;clear:both;padding:7px 0 0 4em;color:#35565e;font-size:.92rem}
+input{accent-color:#047569;margin-right:6px}label{cursor:pointer}footer{font-size:.85rem;color:#536d73;padding:16px 0}
+@media(max-width:740px){section{grid-auto-flow:row}aside{padding-left:0}legend{float:none}}
+</style>
+<header><h1>Seikaku Studio　練習問題</h1>
+<select aria-label="問題グループ" id="group"><option>1　行動の選択</option><option>2　自己評価</option><option>3　場面別の選択</option></select></header>
+<p id="instruction"></p><main></main>
+<footer>練習用のオリジナル問題です。回答はこのページを閉じるか再読み込みすると消えます。</footer>
+<script>
+const questions = [{"id": "S1-001", "s": 1, "n": 1, "a": "会議の前に出席者の意見を集めておく", "b": "会議の最初に自分の案を示して話を進める"}, {"id": "S1-002", "s": 1, "n": 2, "a": "次の企画では今までにない手法を試したい", "b": "前の企画の手順を一つずつ改善したい"}, {"id": "S1-003", "s": 1, "n": 3, "a": "新しい道具はまず触って使い方を覚える", "b": "仕組みを調べてから使い始める"}, {"id": "S1-004", "s": 1, "n": 4, "a": "担当の作業に集中できる時間を先に確保する", "b": "困っている仲間のために時間を空けておく"}, {"id": "S1-005", "s": 1, "n": 5, "a": "報告書の数字を元の資料と照らし合わせる", "b": "報告書の結論が根拠から導けるかを確かめる"}, {"id": "S1-006", "s": 1, "n": 6, "a": "勉強会では自分から進行役を引き受ける", "b": "勉強会では質問に答える役を引き受ける"}, {"id": "S1-007", "s": 1, "n": 7, "a": "意見が割れたら自分の立場を率直に説明する", "b": "意見が割れたら両者の共通点を探す"}, {"id": "S1-008", "s": 1, "n": 8, "a": "発表では予定した流れを大切にする", "b": "発表では聞き手の反応に合わせて順番を変える"}, {"id": "S2-001", "s": 2, "n": 1, "a": "初めての作業では、失敗しそうな箇所を先に書き出す", "b": ""}, {"id": "S2-002", "s": 2, "n": 2, "a": "結果が出るまで時間のかかる調査も続けられる", "b": ""}, {"id": "S2-003", "s": 2, "n": 3, "a": "話し合いで誰も口を開かないと、自分から話題を出す", "b": ""}, {"id": "S2-004", "s": 2, "n": 4, "a": "意見が違う相手には、理由を聞く前に自分の案を押し通したくなる", "b": ""}, {"id": "S2-005", "s": 2, "n": 5, "a": "短い発表でも、伝えたい内容を図にする方法をいくつか考える", "b": ""}, {"id": "S2-006", "s": 2, "n": 6, "a": "予定が変わると、別の進め方に切り替えるのに時間がかかる", "b": ""}, {"id": "S2-007", "s": 2, "n": 7, "a": "資料を配る前に、日付と単位をもう一度確かめる", "b": ""}, {"id": "S2-008", "s": 2, "n": 8, "a": "情報が食い違うときは、出典を比べて自分で判断する", "b": ""}, {"id": "S3-001", "s": 3, "n": 1, "a": "展示会では来場者に合わせて説明を変える", "b": "展示会では事前に決めた要点を順に伝える"}, {"id": "S3-002", "s": 3, "n": 2, "a": "新しい仕事では達成したい水準を先に決める", "b": "新しい仕事では最初の一歩をすぐに試す"}, {"id": "S3-003", "s": 3, "n": 3, "a": "曖昧な依頼はその場で質問して確かめる", "b": "曖昧な依頼は自分で資料を読んで整理する"}, {"id": "S3-004", "s": 3, "n": 4, "a": "企画を比べるときは各案の弱点を探す", "b": "企画を比べるときは案を組み合わせる方法を探す"}, {"id": "S3-005", "s": 3, "n": 5, "a": "研修の後は自分の課題をじっくり復習する", "b": "研修の後は同僚の練習に付き合う"}, {"id": "S3-006", "s": 3, "n": 6, "a": "納期が迫っても最後の調整まで粘り強く取り組む", "b": "納期が迫ったら取り組む範囲を柔軟に変える"}, {"id": "S3-007", "s": 3, "n": 7, "a": "作業の分担はみんなの希望を聞いて決める", "b": "作業の分担は自分がたたき台を作って提案する"}, {"id": "S3-008", "s": 3, "n": 8, "a": "提案の前に見落としがないか確認する", "b": "提案の前に自分の結論を短く言い切る練習をする"}]
+const group = document.querySelector("#group"), selections = new Map()
+function draw() {
+  const s = group.selectedIndex + 1, rating = s === 2
+  const labels = rating ? ["当てはまらない","やや当てはまらない","やや当てはまる","当てはまる"] :
+    ["A に近い","やや A に近い","やや B に近い","B に近い"]
+  document.querySelector("#instruction").textContent = rating ?
+    "次の文が自分にどの程度当てはまるかを選んでください。" : "A と B を比べて、自分により近い方を選んでください。"
+  const main = document.querySelector("main")
+  main.replaceChildren()
+  for (const q of questions.filter(v => v.s === s)) {
+    const article = document.createElement("article"), field = document.createElement("fieldset")
+    function add(parent, tag, value="") {
+      const node = document.createElement(tag)
+      node.textContent = value
+      parent.append(node)
+      return node
+    }
+    add(field,"legend","問 " + q.n)
+    const line = add(field,"section")
+    add(line,"span",rating ? q.a : "A　"+q.a)
+    if (!rating) add(line,"span","B　"+q.b)
+    const controls = add(field,"aside")
+    labels.forEach((text,i) => {
+      const label = add(controls,"label"), button = add(label,"input")
+      button.type = "radio"
+      button.name = q.id
+      button.checked = selections.get(q.id) === i
+      button.onchange = () => selections.set(q.id,i)
+      label.append("①②③④"[i] + " " + text)
+    })
+    article.append(field)
+    main.append(article)
+  }
+}
+group.onchange = draw
+draw()
+</script>
+</html>

@@ -1,0 +1,20 @@
+{
+  "name": "seikaku-local",
+  "interface": {
+    "displayName": "Seikaku Studio"
+  },
+  "plugins": [
+    {
+      "name": "seikaku-studio",
+      "source": {
+        "source": "local",
+        "path": "./plugins/seikaku-studio"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

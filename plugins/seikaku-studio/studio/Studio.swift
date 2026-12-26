@@ -1,0 +1,470 @@
+import SwiftUI
+import AppKit
+import Combine
+import ScreenCaptureKit
+
+private let accent=Color(red:0.02,green:0.47,blue:0.46)
+
+struct Panel:View {
+    @ObservedObject var model:Practice
+    @State private var inspect=false
+    @State private var preview=false
+    @State private var copied=false
+
+    var portraitSetup:some View {
+        VStack(alignment:.leading,spacing:14) {
+            Label("先在 ChatGPT 确认模拟画像",systemImage:"person.crop.circle.badge.checkmark")
+                .font(.headline)
+            Text("在本地 Codex 会话中讨论画像与选项强度。确认后，插件会把画像送到这个窗口，你就可以选择练习窗口了。")
+                .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            let request="使用 Seikaku Studio，和我确认本次性格练习的模拟画像与选项强度。如果本会话中已有我确认的完整设定，请直接沿用并在当前窗口启动性格练习。"
+            Text(request).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                .padding(12).frame(maxWidth:.infinity,alignment:.leading)
+                .background(.teal.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
+            HStack {
+                Button {
+                    let board=NSPasteboard.general
+                    board.clearContents()
+                    copied=board.setString(request,forType:.string)
+                } label:{Label(copied ? "已复制":"复制指令",systemImage:copied ? "checkmark":"doc.on.doc")}
+                Button("打开 ChatGPT") {
+                    NSWorkspace.shared.open(URL(fileURLWithPath:"/Applications/ChatGPT.app"))
+                }.buttonStyle(.borderedProminent).tint(accent)
+            }
+        }.padding(18).frame(maxWidth:.infinity,alignment:.leading)
+            .background(.background,in:RoundedRectangle(cornerRadius:14))
+    }
+
+    var profile:some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:12) {
+                Text("会话确认的模拟画像").font(.title3.bold())
+                Text(model.context.profile)
+                ForEach(Profile.fields,id:\.self){field in
+                    if let value=model.context.portrait?[field] {
+                        Text(field).font(.headline).foregroundStyle(.teal)
+                        Text(value)
+                    }
+                }
+                Text("如需更换画像，请先完成性格练习，再在原会话确认新画像。").foregroundStyle(.secondary)
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(18).textSelection(.enabled)
+        }.frame(width:410,height:460)
+    }
+    var chooseButton:some View {
+        Button(model.target==nil && !model.active ? "选择窗口…":"重新选择窗口…"){
+            model.chooseWindow()
+        }.disabled(model.busy || (model.picking && !model.showingWindowList))
+        .popover(isPresented:Binding(get:{model.showingWindowList},set:{value in
+            if !value && model.showingWindowList {model.cancelPicker()}
+        })){StudioWindowList(model:model)}
+    }
+    var options:some View {
+        VStack(alignment:.leading,spacing:16) {
+            HStack {
+                Label("练习窗口",systemImage:"macwindow").fontWeight(.medium)
+                Spacer()
+                chooseButton
+            }
+            if let target=model.target {
+                Label(target.name,systemImage:"checkmark.circle.fill").foregroundStyle(.teal)
+                    .lineLimit(2).help(target.name)
+            } else {
+                Text("在 Chrome 单独打开练习页，然后选中该窗口。").foregroundStyle(.secondary)
+            }
+            Divider()
+            HStack {
+                Label("截图快捷键",systemImage:"keyboard").fontWeight(.medium)
+                Spacer()
+                Picker("快捷键",selection:$model.shortcut) {
+                    ForEach(Shortcut.allCases){key in Text(key.rawValue).tag(key)}
+                }.labelsHidden().pickerStyle(.segmented).frame(width:230)
+            }
+            if model.isAbility {
+                Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:9) {
+                    GridRow {
+                        Label("计数",systemImage:"function").fontWeight(.medium)
+                        Text("四则逆算、图表读取、表格填空")
+                    }
+                    GridRow {
+                        Label("言语",systemImage:"text.book.closed").fontWeight(.medium)
+                        Text("GAB 逻辑判断、IMAGES 主旨判断、主旨选择")
+                    }
+                    GridRow {
+                        Label("通用",systemImage:"viewfinder").fontWeight(.medium)
+                        Text("数字填空、组合选择及其他文字和计算题")
+                    }
+                }.labelStyle(.titleAndIcon)
+                Text("请让题干、材料和全部选项同屏可见。顶栏显示题号与答案，点结果查看依据或算式。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            } else {
+                IntensityControl(value:$model.intensity)
+                Text("强度只影响有序量表，YES / NO 不变。").font(.callout).foregroundStyle(.secondary)
+            }
+        }.padding(17).background(.background,in:RoundedRectangle(cornerRadius:14))
+    }
+    var details:some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack {
+                Label(model.target?.name ?? "请重新选择练习窗口",systemImage:"macwindow")
+                    .lineLimit(1).font(.callout).foregroundStyle(.secondary).help(model.target?.name ?? "")
+                Spacer()
+                chooseButton
+            }
+            HStack {
+                Text("本次截图 \(model.captured) 次").fontWeight(.medium)
+                Text("模型请求 \(model.submitted) 次").foregroundStyle(.secondary)
+                Spacer()
+                if let image=model.preview {
+                    Button("查看裁图"){preview.toggle()}.popover(isPresented:$preview) {
+                        Image(nsImage:image).resizable().scaledToFit().frame(width:460,height:395)
+                    }
+                }
+                Button {model.verify()} label:{Label("Astra 验算",systemImage:"checkmark.seal")}
+                    .disabled(!model.canVerify)
+                    .help("将上次截图交给 Astra 高推理独立复核，使用 Codex 额度。保留原答案。")
+            }
+            ScrollView {
+                VStack(alignment:.leading,spacing:8) {
+                    if model.review.working || model.review.result != nil || model.review.error != nil {
+                        VerificationCard(model:model)
+                        Text("原答案").font(.headline).padding(.top,4)
+                    }
+                    if let rows=model.presented?.items {
+                        ForEach(rows.indices,id:\.self){i in
+                            let r=rows[i]
+                            VStack(alignment:.leading,spacing:5){
+                                HStack {
+                                    Text(r.topic != nil && Int(r.id) != nil ? "第 \(r.id) 题":r.id).font(.headline.monospaced())
+                                    Text(r.label).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(r.summary).font(.headline).foregroundStyle(r.review ? .orange:.teal)
+                                    if r.offersCopy {
+                                        Button {model.copyStem(r)} label:{Label("复制题干",systemImage:"doc.on.doc")}
+                                            .controlSize(.small).help("将题干复制到剪切板")
+                                            .accessibilityLabel("将第 \(r.id) 题题干复制到剪切板")
+                                    }
+                                }
+                                Text(r.cue).fixedSize(horizontal:false,vertical:true)
+                                Text(r.reason).foregroundStyle(.secondary)
+                                if let field=r.basis,!r.review {
+                                    Text((r.derived == true ? "画像推演 · ":"直接依据 · ")+field).font(.callout).foregroundStyle(.teal)
+                                }
+                                if let note=r.reference {Text(note).font(.callout).foregroundStyle(.secondary)}
+                            }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
+                                .background(.background,in:RoundedRectangle(cornerRadius:10))
+                                .contextMenu {
+                                    if r.offersCopy {
+                                        Button {model.copyStem(r)} label:{Label("将题干复制到剪切板",systemImage:"doc.on.doc")}
+                                    }
+                                }
+                        }
+                    } else if !model.busy {
+                        Text(model.isAbility ? "按快捷键或点「截图」，这里会显示参考答案和判断依据。":"截图后，这里会显示题目和模拟建议。").foregroundStyle(.secondary).padding(.vertical,12)
+                    }
+                }.textSelection(.enabled)
+            }.id("\(model.exercise.rawValue)-\(model.captured)-\(model.review.working)")
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:16) {
+            HStack(spacing:11) {
+                Image(nsImage:StudioIcon.book).resizable().interpolation(.high)
+                    .scaledToFit().frame(width:46,height:46).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:2) {
+                    Text(model.exercise.appName).font(.system(size:21,weight:.semibold,design:.rounded))
+                    Text(model.isAbility ? "能力测评练习":"性格模拟练习").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("模型",selection:Binding(get:{model.selectedModel},set:{model.selectModel($0)})){
+                    ForEach(model.models,id:\.self){m in Text(m.title).tag(m)}
+                }.frame(width:155).disabled(!model.canSwitch)
+                    .help("低推理。切换后重新截图，不会自动发送。")
+                Button {model.showingPreferences=true} label:{
+                    Image(systemName:"gearshape").font(.system(size:15)).frame(width:23,height:27)
+                }.buttonStyle(.plain).help("偏好设置 ⌘,").accessibilityLabel("偏好设置").disabled(model.picking)
+                PinButton(pinned:$model.pinned)
+            }
+            HStack {
+            Picker("练习类型",selection:Binding(get:{model.exercise},set:{model.selectExercise($0)})) {
+                ForEach(Exercise.allCases,id:\.self){e in
+                    Text(e.title + (model.paused(e) ? " · 已暂停":"")).tag(e)
+                }
+            }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+                .disabled(!model.canSwitch)
+                .help("切换时保留各自的窗口和练习记录，只在当前练习响应截图快捷键。")
+                .onChange(of:model.exercise){_,_ in inspect=false;preview=false;copied=false}
+                Spacer()
+                Button {model.showingSettings=true} label:{
+                    Label("重新加载 Codex 配置",systemImage:"arrow.clockwise")
+                }.disabled(!model.canSwitch)
+            }
+            if let note=model.configNote {Text(note).font(.caption).foregroundStyle(.orange)}
+            if model.isAbility {
+                VStack(alignment:.leading,spacing:6) {
+                    Label(model.reply?.topic ?? "自动识别题型",systemImage:"text.viewfinder").font(.headline)
+                    Text(model.selectedModel == .auto ? "首答优先 Terra。GAB 手动重试或结果待核对时优先 Sol。":"使用 \(model.selectedModel.title) 快速分析。更换模型后，下次截图生效。")
+                        .font(.callout)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
+                    .background(.teal.opacity(0.09),in:RoundedRectangle(cornerRadius:14))
+            } else if model.hasPortrait {
+                HStack {
+                    VStack(alignment:.leading,spacing:6) {
+                        Label(model.context.company,systemImage:"lock.fill").font(.headline)
+                        Text(model.context.profile.components(separatedBy:"。").first ?? model.name).lineLimit(2)
+                    }
+                    Spacer()
+                    Button("查看画像"){inspect=true}.popover(isPresented:$inspect){profile}
+                }.padding(16).background(.teal.opacity(0.09),in:RoundedRectangle(cornerRadius:14))
+            }
+            if !model.ready {portraitSetup}
+            else if model.active {details}
+            else {options}
+            Spacer(minLength:0)
+            HStack {
+                if model.busy {ProgressView().controlSize(.small)}
+                Text(model.copyHint ?? (model.ready ? model.status:"等待会话确认画像")).lineLimit(2).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                if model.active {
+                    Button("返回顶栏"){model.compact?(true)}.disabled(model.picking || model.target==nil)
+                    CaptureClock(model:model)
+                    if !model.analyzing {
+                        Button("截图"){model.readOnce()}.disabled(!model.canCapture)
+                            .modifier(Shutter(count:model.captured,moving:model.panel.motion))
+                    }
+                    Button("完成"){model.finish()}.disabled(model.picking).buttonStyle(.borderedProminent).tint(accent)
+                } else {
+                    Button("开始练习"){model.start()}.disabled(!model.ready || model.target==nil || model.picking)
+                        .buttonStyle(.borderedProminent).tint(accent).controlSize(.large)
+                }
+            }
+            QuotaFooter()
+        }.padding(22).frame(minWidth:560,minHeight:578)
+            .sheet(isPresented:$model.showingSettings){ConfigurationSheet(model:model)}
+            .sheet(isPresented:$model.showingPreferences){PreferencesSheet(model:model)}
+    }
+}
+
+@main @MainActor final class Studio:NSObject, NSApplicationDelegate, NSWindowDelegate {
+    #if SETUP_TEST
+    let setup=Live.setup
+    let configStore=Live.store
+    #elseif FIXTURE_TEST || HANDOFF_TEST
+    let setup=ScreenSetup(probe:{true})
+    let configStore=ConfigurationStore.local
+    #else
+    let setup=ScreenSetup()
+    let configStore=ConfigurationStore.local
+    #endif
+    var model:Practice!
+    var window:NSWindow!
+    var island:TopPanel!
+    var observation:AnyCancellable?
+    var pinObservation:AnyCancellable?
+    var statusItem:NSStatusItem?
+    private var layoutPending=false
+    private var visibilityToken=0
+    var screen:NSScreen?
+    static func main() {
+        let app=NSApplication.shared
+        let delegate=Studio()
+        app.delegate=delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate){app.run()}
+    }
+    func applicationDidFinishLaunching(_ notification:Notification) {
+        if model != nil {return}
+        if CommandLine.arguments.contains("--context"),
+           let profile=try? JSONDecoder().decode(Profile.self,from:FileHandle.standardInput.readDataToEndOfFile()),
+           profile.ready {
+            configure(profile)
+            return
+        }
+        // A first launch via open -a can deliver the document event on the next run-loop turn.
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.6) { [weak self] in
+            guard let self,self.model == nil else {return}
+            // A Dock launch must never write the blank defaults over a confirmed profile.
+            let store=self.configStore
+            let resume=self.setup.takeResumeMode()
+            let enabled = !UserDefaults.standard.bool(forKey:"disableCodexSave")
+            if enabled,let resume,let saved=try? store.read(resume) {
+                self.configure(saved)
+            } else {
+                self.configure(Profile(company:"",profile:"",preferred:.auto,confirmed:true,ability:true))
+                // Avoid an empty profile sheet on a clean installation.
+                self.model.showingSettings=enabled && Exercise.allCases.contains { (try? store.read($0)) != nil }
+            }
+        }
+    }
+    func application(_ application:NSApplication,open urls:[URL]) {
+        for url in urls {
+            guard let launch=LaunchRequest(url) else {continue}
+            do {
+                let profile=try launch.read()
+                guard !setup.restarting else {throw Failure(error:"正在重启 Studio，请稍后重新发送配置")}
+                if let model {
+                    try model.receive(profile)
+                    expand()
+                } else {
+                    configure(profile)
+                }
+                #if !HANDOFF_TEST && !FIXTURE_TEST
+                model.remember(profile)
+                #endif
+                if setup.presented && setup.step == .waiting {setup.rememberMode()}
+                launch.accept(profile,screenAccess:setup.status)
+                #if HANDOFF_TEST || SETUP_TEST
+                Live.received(self)
+                #endif
+            } catch {
+                launch.reject(error.localizedDescription)
+            }
+        }
+    }
+    private func configure(_ profile:Profile) {
+        model=Practice(profile,store:configStore)
+        _=setup.takeResumeMode()
+        setup.prepareResume={ [weak self] in
+            guard let m=self?.model,m.rememberSettings,let saved=try? m.store.read(m.exercise),
+                  (saved.preferred ?? (m.isAbility ? .auto:.terra)) == m.selectedModel,
+                  m.isAbility || (saved == m.context && saved.intensity == m.intensity) else {return nil}
+            return m.exercise
+        }
+        setup.restartApp={ [weak self] in self?.restartForAccess() }
+        setup.begin()
+        if model.isAbility {ReadingScan.prewarm()}
+        window=NSWindow(contentRect:NSRect(x:0,y:0,width:590,height:628),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
+        window.title=model.exercise.appName
+        window.isReleasedWhenClosed=false
+        window.contentView=NSHostingView(rootView:StudioRoot(setup:setup,model:model))
+        window.delegate=self
+        island=TopPanel(model:model)
+        NSApp.applicationIconImage=StudioIcon.book
+        installStatusItem()
+        pinObservation=model.$pinned.combineLatest(setup.$presented)
+            .map { pinned,presented in pinned && !presented }
+            .removeDuplicates().sink { [weak self] pinned in
+            // Let System Settings come to the front during permission setup.
+            self?.setWindowLevels(pinned)
+        }
+        model.compact={ [weak self] in self?.toggle($0) }
+        observation=model.objectWillChange.sink { [weak self] _ in
+            guard let self,!self.layoutPending else {return}
+            self.layoutPending=true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else {return}
+                self.layoutPending=false
+                if self.model.isAbility {ReadingScan.prewarm()}
+                self.window.title=self.model.exercise.appName
+                self.island.title=self.model.exercise.appName+" · 截图"
+                self.statusItem?.button?.toolTip=self.model.exercise.appName
+                if self.island.running {self.island.sync()}
+            }
+        }
+        let bar=NSMenu(),root=NSMenuItem(),menu=NSMenu(title:"Seikaku Studio")
+        bar.addItem(root);root.submenu=menu
+        menu.addItem(withTitle:"显示主窗口",action:#selector(expand),keyEquivalent:"1").target=self
+        menu.addItem(withTitle:"屏幕录制权限…",action:#selector(showScreenSetup),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"偏好设置…",action:#selector(openPreferences),keyEquivalent:",").target=self
+        menu.addItem(.separator())
+        menu.addItem(withTitle:"退出 Seikaku Studio",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        NSApp.mainMenu=bar
+        window.center()
+        toggle(false)
+        #if FIXTURE_TEST || SETUP_TEST
+        Live.attach(self)
+        #else
+        if CommandLine.arguments.contains("--context"),var data=try? JSONEncoder().encode(profile) {
+            data.append(10);FileHandle.standardOutput.write(data)
+        }
+        #endif
+    }
+    @objc func expand() {toggle(false)}
+    var canShowScreenSetup:Bool {
+        model.canSwitch && !model.active && !Exercise.allCases.contains(where:model.paused)
+    }
+    @objc func showScreenSetup() {
+        expand()
+        guard !setup.presented,canShowScreenSetup else {return}
+        setup.begin(manual:true)
+    }
+    func applicationDidBecomeActive(_ notification:Notification) {
+        if setup.presented {setup.refresh()}
+    }
+    private func restartForAccess() {
+        guard setup.presented,!model.active,!Exercise.allCases.contains(where:model.paused) else {
+            setup.restartFailed()
+            return
+        }
+        let config=NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance=true
+        NSWorkspace.shared.openApplication(at:Bundle.main.bundleURL,configuration:config) { app,error in
+            DispatchQueue.main.async {
+                guard error == nil,let app,app.processIdentifier != getpid() else {
+                    self.setup.restartFailed()
+                    return
+                }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+    @objc func openPreferences() {
+        guard !setup.presented,!model.showingSettings,!model.picking,!model.showingPreferences else {return}
+        expand()
+        model.showingPreferences=true
+    }
+    func toggle(_ small:Bool) {
+        visibilityToken+=1
+        let token=visibilityToken
+        if small && model.active && model.target != nil && !model.picking && !model.showingSettings && !model.showingPreferences {
+            if window.isMiniaturized {window.deminiaturize(nil)}
+            if window.isVisible || screen==nil {screen=window.screen ?? NSScreen.main}
+            if window.isVisible && model.panel.motion {
+                window.ignoresMouseEvents=true
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration=0.17
+                    window.animator().alphaValue=0
+                } completionHandler:{ [weak self] in
+                    Task { @MainActor in
+                        guard let self else {return}
+                        if self.visibilityToken==token {self.window.orderOut(nil)}
+                        if self.visibilityToken==token || !self.island.running {
+                            self.window.alphaValue=1;self.window.ignoresMouseEvents=false
+                        }
+                    }
+                }
+            } else {window.orderOut(nil);window.ignoresMouseEvents=false;window.alphaValue=1}
+            island.present(screen)
+        } else {
+            island.dismiss(animated:!model.active)
+            window.ignoresMouseEvents=false
+            window.alphaValue=1
+            if window.isMiniaturized {window.deminiaturize(nil)}
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+        }
+    }
+    func applicationDidChangeScreenParameters(_ notification:Notification) {
+        guard let island,island.running else {return}
+        screen=island.screen ?? NSScreen.main
+        island.updateAnchor()
+    }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
+        if model != nil {expand()}
+        return true
+    }
+    func windowShouldClose(_ sender:NSWindow)->Bool {
+        guard sender===window, statusItem?.isVisible==true else {return true}
+        if model.showingSettings || model.showingPreferences || model.picking || (model.active && model.target==nil) {return false}
+        if model.active {toggle(true)} else {window.orderOut(nil)}
+        return false
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {
+        statusItem?.isVisible != true
+    }
+    func applicationWillTerminate(_ notification:Notification) {
+        island?.dismiss()
+        observation=nil;pinObservation=nil
+        if let statusItem {NSStatusBar.system.removeStatusItem(statusItem)}
+        model?.finish()
+    }
+}

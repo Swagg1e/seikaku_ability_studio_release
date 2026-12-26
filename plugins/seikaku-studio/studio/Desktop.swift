@@ -1,0 +1,201 @@
+import AppKit
+import SwiftUI
+
+@MainActor enum StudioIcon {
+    // Template alpha only. The system tints it for the wallpaper, appearance and menu selection.
+    static let menu:NSImage = {
+        let icon=NSImage(size:NSSize(width:18,height:18),flipped:false){ _ in
+            NSColor.black.setFill()
+            let cover=NSBezierPath(roundedRect:NSRect(x:2,y:1,width:14,height:16),xRadius:2.6,yRadius:2.6)
+            cover.windingRule = .evenOdd
+            let star=NSBezierPath()
+            for i in 0..<10 {
+                let angle=CGFloat.pi/2+CGFloat(i)*CGFloat.pi/5
+                let r:CGFloat=i.isMultiple(of:2) ? 4.6:2.2
+                let p=NSPoint(x:9+r*cos(angle),y:10.3+r*sin(angle))
+                if i==0 {star.move(to:p)} else {star.line(to:p)}
+            }
+            star.close();cover.append(star)
+            cover.append(NSBezierPath(roundedRect:NSRect(x:3.6,y:2.45,width:10.9,height:1.45),xRadius:0.72,yRadius:0.72))
+            cover.fill()
+            return true
+        }
+        icon.isTemplate=true
+        return icon
+    }()
+    static let book:NSImage = {
+        if let url=Bundle.main.url(forResource:"AppIcon",withExtension:"icns"),
+           let image=NSImage(contentsOf:url) {return image}
+        return NSImage(systemSymbolName:"book.closed.fill",accessibilityDescription:"Seikaku Studio")!
+    }()
+}
+
+struct PinButton:View {
+    @Binding var pinned:Bool
+    var compact=false
+    var body:some View {
+        Button {pinned.toggle()} label:{
+            Image(systemName:pinned ? "pin.fill":"pin")
+                .font(.system(size:compact ? 12:14,weight:.medium))
+                .foregroundStyle(pinned ? (compact ? Color.mint:.teal):Color.secondary)
+                .frame(width:compact ? 24:29,height:compact ? 24:29)
+                .background(pinned ? .teal.opacity(0.14):.secondary.opacity(0.1),in:Circle())
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .accessibilityLabel(pinned ? "取消置顶":"窗口置顶")
+        .help(pinned ? "取消置顶，让其他窗口可以盖住 Studio":"让 Studio 保持在其他窗口前面")
+    }
+}
+
+extension Studio:NSMenuDelegate {
+    func setWindowLevels(_ pinned:Bool) {
+        // Non-normal window levels otherwise default to .transient in Mission Control.
+        let level:NSWindow.Level=pinned ? .floating:.normal
+        window.level=level
+        window.collectionBehavior=[.managed,.participatesInCycle,.moveToActiveSpace]
+        island.level=level
+        island.collectionBehavior=[.managed,.participatesInCycle,.fullScreenAuxiliary,
+                                   pinned ? .canJoinAllSpaces:.moveToActiveSpace]
+    }
+
+    func installStatusItem() {
+        let item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+        item.button?.image=StudioIcon.menu
+        item.button?.toolTip=model.exercise.appName
+        item.button?.setAccessibilityLabel("Seikaku Studio")
+        let menu=NSMenu(title:"Seikaku Studio")
+        menu.autoenablesItems=false
+        menu.delegate=self
+        item.menu=menu
+        statusItem=item
+        menuNeedsUpdate(menu)
+    }
+    func menuNeedsUpdate(_ menu:NSMenu) {
+        guard let model else {return}
+        menu.removeAllItems()
+        @discardableResult
+        func add(_ title:String,_ symbol:String,_ action:Selector?,enabled:Bool=true)->NSMenuItem {
+            let entry=menu.addItem(withTitle:title,action:action,keyEquivalent:"")
+            entry.target=self
+            entry.isEnabled=enabled && action != nil
+            entry.image=NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
+            return entry
+        }
+        add(model.isAbility ? "Ability Studio":("Seikaku Studio  ·  "+model.name),"book.closed",nil)
+        if setup.presented {
+            add("显示权限设置","lock.shield",#selector(expand))
+            menu.addItem(.separator())
+            add("退出 Seikaku Studio","power",#selector(quitFromMenu))
+            return
+        }
+        if model.active {add(model.status,model.busy ? "hourglass":"checkmark.circle",nil)}
+        menu.addItem(.separator())
+        for tab in Exercise.allCases {
+            let title=tab.title+(model.paused(tab) ? " · 已暂停":"")
+            let mode=add(title,tab == .ability ? "function":"person.crop.circle",#selector(changeExercise(_:)),enabled:model.canSwitch)
+            mode.representedObject=tab == .ability
+            mode.state=model.exercise==tab ? .on:.off
+        }
+        menu.addItem(.separator())
+        add("显示主窗口","macwindow",#selector(expand))
+        add("重新加载 Codex 配置…","arrow.clockwise",#selector(settingsFromMenu),enabled:model.canSwitch)
+        if model.ready {
+            add(model.active || model.target != nil ? "重新选择窗口…":"选择练习窗口…","macwindow.badge.plus",
+                #selector(chooseFromMenu),enabled:model.canSwitch)
+        }
+        if model.active {
+            add("显示练习浮窗","rectangle.topthird.inset.filled",#selector(showIsland),enabled:!model.picking && !model.showingSettings && !model.showingPreferences && model.target != nil)
+            let hint=model.keyBound ? "    "+model.shortcut.rawValue:""
+            add("截图分析"+hint,"camera",#selector(captureFromMenu),enabled:model.canCapture)
+            add("Astra 验算","checkmark.seal",#selector(verifyFromMenu),enabled:model.canVerify)
+        } else if model.ready {
+            add("开始练习","play",#selector(startFromMenu),enabled:model.target != nil && model.canSwitch)
+        } else {
+            add("等待会话确认画像","person.crop.circle.badge.checkmark",nil)
+        }
+        menu.addItem(.separator())
+        let models=NSMenu()
+        models.autoenablesItems=false
+        for choice in model.models {
+            let item=models.addItem(withTitle:choice.title,action:#selector(changeModel(_:)),keyEquivalent:"")
+            item.target=self
+            item.representedObject=choice.rawValue
+            item.state=model.selectedModel==choice ? .on:.off
+        }
+        let picker=add("模型 · "+model.selectedModel.title,"cpu",nil)
+        picker.submenu=models
+        picker.isEnabled = model.canSwitch
+        func choices(_ title:String,_ symbol:String,_ labels:[String],_ current:Int,_ action:Selector) {
+            let options=NSMenu()
+            options.autoenablesItems=false
+            for (i,label) in labels.enumerated() {
+                let option=options.addItem(withTitle:label,action:action,keyEquivalent:"")
+                option.tag=i;option.target=self
+                option.state=i==current ? .on:.off
+            }
+            let entry=add(title,symbol,nil)
+            entry.submenu=options
+            entry.isEnabled = !model.showingSettings && !model.picking && !model.showingPreferences
+        }
+        choices("显示模式 · "+model.panel.mode.title,"rectangle.topthird.inset.filled",
+                PanelMode.allCases.map(\.title),PanelMode.allCases.firstIndex(of:model.panel.mode)!,#selector(modeFromMenu(_:)))
+        choices("显示位置","display",PanelMonitor.allCases.map(\.title),
+                PanelMonitor.allCases.firstIndex(of:model.panel.monitor)!,#selector(monitorFromMenu(_:)))
+        let dwell=model.panel[model.exercise]
+        choices("结果停留时间 · "+dwell.title,"timer",Dwell.allCases.map(\.title),
+                Dwell.allCases.firstIndex(of:dwell)!,#selector(dwellFromMenu(_:)))
+        add("动画效果","sparkles",#selector(motionFromMenu)).state=model.panel.animations ? .on:.off
+        if model.active && dwell != .always {
+            add("保持展开","lock",#selector(holdFromMenu)).state=model.holdResults ? .on:.off
+        }
+        let pin=add("窗口置顶",model.pinned ? "pin.fill":"pin",#selector(togglePin))
+        pin.state=model.pinned ? .on:.off
+        if model.active {add("完成练习","checkmark.circle",#selector(finishFromMenu),enabled:!model.showingSettings && !model.picking && !model.showingPreferences)}
+        menu.addItem(.separator())
+        add("偏好设置…","gearshape",#selector(openPreferences),enabled:!model.picking && !model.showingSettings && !model.showingPreferences)
+        add("屏幕录制权限…","lock.shield",#selector(showScreenSetup),enabled:canShowScreenSetup)
+            .toolTip="完成两种练习后可检查或重新设置权限。"
+        add("退出 Seikaku Studio","power",#selector(quitFromMenu))
+    }
+    @objc func modeFromMenu(_ item:NSMenuItem) {model.panel.mode=PanelMode.allCases[item.tag]}
+    @objc func monitorFromMenu(_ item:NSMenuItem) {model.panel.monitor=PanelMonitor.allCases[item.tag]}
+    @objc func dwellFromMenu(_ item:NSMenuItem) {
+        model.panel[model.exercise]=Dwell.allCases[item.tag]
+        model.holdResults=false
+    }
+    @objc func motionFromMenu() {model.panel.animations.toggle()}
+    @objc func holdFromMenu() {model.holdResults.toggle()}
+    @objc func showIsland() {if model.active {toggle(true)}}
+    @objc func changeExercise(_ sender:NSMenuItem) {
+        guard let ability=sender.representedObject as? Bool,model.canSwitch else {return}
+        model.selectExercise(ability ? .ability:.personality)
+        expand()
+    }
+    @objc func changeModel(_ sender:NSMenuItem) {
+        guard let raw=sender.representedObject as? String,let next=PracticeModel(rawValue:raw) else {return}
+        model.selectModel(next)
+    }
+    @objc func togglePin() {model.pinned.toggle()}
+    @objc func captureFromMenu() {model.readOnce()}
+    @objc func verifyFromMenu() {
+        guard model.canVerify else {return}
+        expand()
+        model.verify()
+    }
+    @objc func settingsFromMenu() {
+        guard model.canSwitch else {return}
+        expand()
+        model.showingSettings=true
+    }
+    @objc func chooseFromMenu() {
+        expand()
+        DispatchQueue.main.async { [weak self] in self?.model.chooseWindow() }
+    }
+    @objc func startFromMenu() {model.start()}
+    @objc func finishFromMenu() {
+        guard model.active else {return}
+        model.finish()
+        expand()
+    }
+    @objc func quitFromMenu() {NSApp.terminate(nil)}
+}
