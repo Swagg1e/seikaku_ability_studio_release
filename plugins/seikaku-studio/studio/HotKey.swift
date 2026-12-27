@@ -9,18 +9,26 @@ enum Shortcut:String,CaseIterable,Identifiable {
     }
 }
 
-// Register only this combination. No global key monitor or Accessibility permission.
+// Register each combination separately. IDs must be unique across simultaneous bindings. No global key monitor or Accessibility permission.
 @MainActor final class CaptureKey {
     private var key: EventHotKeyRef?
     private var listener: EventHandlerRef?
     private var onPress: (() -> Void)?
     private var down=false
     private var local:Any?
+    private static var nextToken:UInt32 = 0
     private var token:UInt32 = 0
     private static let signature: OSType = 0x53454B55
     func bind(_ shortcut:Shortcut,_ action:@escaping ()->Void) -> Bool {
+        bind(shortcut,keyCode:UInt32(kVK_ANSI_S),action)
+    }
+    func bindCancel(_ action:@escaping ()->Void) -> Bool {
+        bind(.option,keyCode:UInt32(kVK_Escape),action)
+    }
+    private func bind(_ shortcut:Shortcut,keyCode:UInt32,_ action:@escaping ()->Void) -> Bool {
         clear()
-        token &+= 1
+        Self.nextToken &+= 1
+        token=Self.nextToken
         let types=[EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed)),
                    EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyReleased))]
         let ctx=Unmanaged.passUnretained(self).toOpaque()
@@ -41,7 +49,7 @@ enum Shortcut:String,CaseIterable,Identifiable {
         },types.count,types,ctx,&listener)==noErr else {return false}
         onPress=action
         let id=EventHotKeyID(signature:Self.signature,id:token)
-        if RegisterEventHotKey(UInt32(kVK_ANSI_S),shortcut.modifiers,id,GetApplicationEventTarget(),0,&key) != noErr {
+        if RegisterEventHotKey(keyCode,shortcut.modifiers,id,GetApplicationEventTarget(),0,&key) != noErr {
             clear()
             return false
         }
@@ -50,7 +58,7 @@ enum Shortcut:String,CaseIterable,Identifiable {
         let flags:NSEvent.ModifierFlags = shortcut == .shift ? [.shift,.option]:
             shortcut == .control ? [.control,.option]:[.option]
         local=NSEvent.addLocalMonitorForEvents(matching:.keyDown){ [weak self] event in
-            guard event.keyCode==UInt16(kVK_ANSI_S),
+            guard event.keyCode==UInt16(keyCode),
                   event.modifierFlags.intersection([.command,.shift,.option,.control,.function])==flags
             else {return event}
             if !event.isARepeat {self?.onPress?()}

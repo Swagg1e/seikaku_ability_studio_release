@@ -51,7 +51,7 @@ struct Snapshot {
         return result
     }
 
-    static func extract(_ image:CGImage,chrome:Bool,ability:Bool=false,previous:ReadingScan?=nil) throws -> Snapshot {
+    static func extract(_ image:CGImage,chrome:Bool,ability:Bool=false,previous:ReadingScan?=nil,scanReading:Bool=true) throws -> Snapshot {
         guard image.width>80,image.height>80 else {throw Failure(error:"窗口图像无效，请重选窗口")}
         if !ability,let raster=Raster(image),let tiles=raster.pairs() {
             guard !tiles.isEmpty else {throw Failure(error:"请完整显示 A 到 D 后再截图")}
@@ -62,7 +62,7 @@ struct Snapshot {
         guard let area=image.cropping(to:CGRect(x:0,y:trim,width:image.width,height:image.height-trim)) else {
             throw Failure(error:"请放大练习窗口")
         }
-        if ability,let (page,split)=Raster(area)?.readingPage(in:area),
+        if ability,scanReading,let (page,split)=Raster(area)?.readingPage(in:area),
            let scan=ReadingScan.read(page,split:split,previous:previous) {
             return Snapshot(clips:[Clip(page)],grouped:false,reading:scan)
         }

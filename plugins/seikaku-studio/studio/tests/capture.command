@@ -7,3 +7,5 @@ swiftc -swift-version 5 Intensity.swift Presentation.swift Configuration.swift J
 "$wd/check"
 swiftc -swift-version 5 HotKey.swift tests/ShortcutCheck.swift -o "$wd/keys"
 "$wd/keys"
+swiftc -swift-version 5 Intensity.swift Presentation.swift Configuration.swift Journal.swift Review.swift Picker.swift HotKey.swift Extract.swift Verbal.swift QuestionStem.swift Practice.swift Bridge.swift Consistency.swift tests/BatchTests.swift -o "$wd/batches"
+"$wd/batches"

@@ -18,6 +18,20 @@ struct CaptureWatch {
     static func display(_ seconds:Int)->String {String(format:"%02d:%02d",seconds/60,seconds%60)}
 }
 
+// Staged frames are local to an ability session. Keep the exact PNG for review and retry.
+struct AbilityFrame {
+    let clip:Clip
+    let png:Data
+    let mode:RecordMode
+    var image:NSImage {NSImage(cgImage:clip.image,size:.zero)}
+    init(_ clip:Clip,mode:RecordMode) throws {
+        guard let data=NSBitmapImageRep(cgImage:clip.image).representation(using:.png,properties:[:]),
+              data.count<=9*1024*1024 else {throw Failure(error:"图片过大，请缩小练习窗口")}
+        self.clip=clip;self.png=data;self.mode=mode
+    }
+    var encodedSize:Int {((png.count+2)/3)*4}
+}
+
 @MainActor
 final class Practice:ObservableObject {
     @Published private(set) var context:Profile
@@ -57,11 +71,11 @@ final class Practice:ObservableObject {
         do {
             if Date().timeIntervalSince(lastPruned)>3600 {pruneRecords()}
             var png:Data?
-            if mode == .images,let image {
+            if mode == .images,sentFrames.isEmpty,let image {
                 png=NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])
                 guard png != nil else {throw Failure(error:"题图编码失败")}
             }
-            try journal.append(entry,png:png,mode:mode)
+            try journal.append(entry,png:png,mode:mode,group:mode == .images ? sentImages:nil)
         } catch {recordError="未能保存练习记录，请检查目录权限和剩余空间。"}
     }
     private func completePage(_ result:Reply,image:CGImage,cached:Bool=false) {
@@ -78,7 +92,20 @@ final class Practice:ObservableObject {
     var hasAnswer:Bool {reply?.items.isEmpty==false}
     var canSwitch:Bool {!busy && !picking && !showingWindowList && !showingSettings && !showingPreferences}
     var canCapture:Bool {canSwitch && active && target != nil}
-    var canVerify:Bool {canSwitch && active && preview != nil}
+    var canVerify:Bool {canSwitch && active && preview != nil && draft.isEmpty}
+    @Published private(set) var draft=[AbilityFrame]()
+    @Published private(set) var adding=false
+    @Published private(set) var sentFrames=[AbilityFrame]()
+    private var sendAfterAdd=false
+    private var sentImages:[Data]? {sentFrames.isEmpty ? nil:sentFrames.map(\.png)}
+    var collecting:Bool {adding || !draft.isEmpty}
+    var canAppend:Bool {isAbility && canCapture && draft.count<4}
+    var canSupplement:Bool {isAbility && canVerify && sentFrames.count<4}
+    var canCancel:Bool {collecting || busy}
+    var appendShortcut:Shortcut {shortcut == .shift ? .control:.shift}
+    var actionTitle:String {collecting ? "发送 \(draft.count) 张":"截图"}
+    @Published private(set) var appendBound=false
+    @Published private(set) var cancelBound=false
     struct ReviewState {
         var tiles=0
         var result:Reply?
@@ -120,6 +147,7 @@ final class Practice:ObservableObject {
         var history=PracticeHistory()
         var captured=0,submitted=0,reuse=0
         var preview:NSImage?
+        var sentFrames=[AbilityFrame]()
         var review=ReviewState()
         var cache=[String:Reply]()
         var order=[String]()
@@ -138,7 +166,7 @@ final class Practice:ObservableObject {
         guard canSwitch,exercise != next else {return}
         let saved=SavedPractice(totals:totals,captureMode:captureMode,watch:watch,holdResults:holdResults,failed:failed,target:target,active:active,status:status,shortcut:shortcut,
             reply:reply,history:history,captured:captured,submitted:submitted,reuse:reuse,
-            preview:preview,review:review,cache:cache,order:order)
+            preview:preview,sentFrames:sentFrames,review:review,cache:cache,order:order)
         releaseResources()
         choices[exercise]=selectedModel
         exercise=next
@@ -147,7 +175,7 @@ final class Practice:ObservableObject {
         holdResults=other.holdResults;failed=other.failed
         status=other.status;reply=other.reply;history=other.history
         captured=other.captured;submitted=other.submitted;reuse=other.reuse
-        preview=other.preview;review=other.review;cache=other.cache;order=other.order
+        preview=other.preview;sentFrames=other.sentFrames;review=other.review;cache=other.cache;order=other.order
         totals=other.totals;captureMode=other.captureMode
         watch=other.watch
         other=saved
@@ -208,7 +236,7 @@ final class Practice:ObservableObject {
     }
     var presented:Reply? {reply?.displayed(intensity)}
     private let picker=PracticePicker()
-    private let key=CaptureKey()
+    private let key=CaptureKey(),appendKey=CaptureKey(),cancelKey=CaptureKey()
     private var bridge:AnalysisPipe?
     private var generation=0
     private var cache=[String:Reply]()
@@ -217,7 +245,7 @@ final class Practice:ObservableObject {
     private var pending:Snapshot?
     private var phases=[String]()
     private var attemptStart:TimeInterval=0
-    var analyzing:Bool {busy && !review.working}
+    var analyzing:Bool {busy && !adding && !review.working}
     var canRetry:Bool {analyzing && pending != nil && watch.retryDue}
     var prefersSolOnRetry:Bool {
         isAbility && selectedModel == .auto && pending?.reading?.input.format == "gab"
@@ -232,11 +260,25 @@ final class Practice:ObservableObject {
         job?.cancel();job=nil
         bridge?.stop();bridge=nil
     }
+    func cancelCurrent() {
+        if review.working {endReview();return}
+        if analyzing {cancelAnalysis();return}
+        guard collecting else {return}
+        generation+=1
+        job?.cancel();job=nil
+        clearDraft()
+        busy=false;failed=false
+        status="已取消暂存 · 未发送"
+    }
+    private func clearDraft() {
+        draft=[];adding=false;sendAfterAdd=false
+    }
     func cancelAnalysis() {
         guard analyzing else {return}
         interrupt()
         busy=false
         record("取消",nil,image:preview?.cgImage(forProposedRect:nil,context:nil,hints:nil))
+        sentFrames=[];preview=nil
         status="本题已取消 · 可重新截图"
     }
     func retryAnalysis() {
@@ -255,6 +297,7 @@ final class Practice:ObservableObject {
     var compact:((Bool)->Void)?
     var setKey:((Shortcut,@escaping ()->Void)->Bool)?
     var releaseKey:(()->Void)?
+    var setAbilityKeys:((Shortcut,@escaping ()->Void,@escaping ()->Void)->(Bool,Bool))?
     var onFinish:(()->Void)?
     var name:String {
         if isAbility {return "能力"}
@@ -279,7 +322,7 @@ final class Practice:ObservableObject {
     private var beforePicker=""
     func chooseWindow(list:Bool?=nil) {
         guard ready,canSwitch else {return}
-        beforePicker=status
+        beforePicker=collecting ? "暂存已清空 · 等待截图":status
         if active {releaseResources()}
         picking=true
         if list ?? CGPreflightScreenCaptureAccess() {showingWindowList=true}
@@ -321,6 +364,7 @@ final class Practice:ObservableObject {
         status="已选择窗口，开始前不会截图"
     }
     private func clearCurrent() {
+        clearDraft();sentFrames=[]
         watch=CaptureWatch()
         failed=false
         lastReading=nil
@@ -345,6 +389,21 @@ final class Practice:ObservableObject {
             self.readOnce()
         }
         keyBound=setKey?(shortcut,read) ?? key.bind(shortcut,read)
+        if isAbility {
+            let add:()->Void={ [weak self] in
+                guard let self,self.binding==token else {return}
+                self.appendShot()
+            }
+            let cancel:()->Void={ [weak self] in
+                guard let self,self.binding==token else {return}
+                self.cancelCurrent()
+            }
+            if let setAbilityKeys {(appendBound,cancelBound)=setAbilityKeys(appendShortcut,add,cancel)}
+            else if setKey==nil {
+                appendBound=appendKey.bind(appendShortcut,add)
+                cancelBound=cancelKey.bindCancel(cancel)
+            }
+        }
         // Warm up the transport only. No capture, profile or request on start.
         bridge=try? makePipe()
         bridge?.warm()
@@ -353,7 +412,9 @@ final class Practice:ObservableObject {
         lastReading=nil
         generation+=1
         binding+=1
-        key.clear()
+        clearDraft()
+        key.clear();appendKey.clear();cancelKey.clear()
+        appendBound=false;cancelBound=false
         if keyBound {releaseKey?()}
         keyBound=false
         job?.cancel();job=nil
@@ -370,8 +431,90 @@ final class Practice:ObservableObject {
         status=totals.pages>0 ? totals.summary(exercise):"练习已完成，已释放窗口和快捷键"
         totals=SessionTotals();captureMode = .off
     }
+    func removeShot(_ index:Int) {
+        guard canCapture,draft.indices.contains(index) else {return}
+        draft.remove(at:index)
+        failed=false
+        status=draft.isEmpty ? "等待截图":"已暂存 \(draft.count)/4 · 未发送"
+    }
+
+    // Explicitly reuse the last input, never infer continuity from the question number.
+    func supplement() {
+        guard canSupplement,let preview else {return}
+        do {
+            if !sentFrames.isEmpty {draft=sentFrames}
+            else {
+                guard let image=preview.cgImage(forProposedRect:nil,context:nil,hints:nil) else {
+                    throw Failure(error:"无法读取原图，请重新截图")
+                }
+                draft=[try AbilityFrame(Clip(image),mode:captureMode)]
+            }
+            resetAnswer()
+            status="已取回 \(draft.count) 张 · 请加图"
+        } catch {failed=true;status=error.localizedDescription}
+    }
+
+    private func resetAnswer() {
+        watch=CaptureWatch();failed=false;reply=nil;preview=nil;sentFrames=[]
+        reuse=0;review=ReviewState();lastReading=nil
+    }
+
+    func appendShot() {
+        guard canAppend,let target else {return}
+        generation+=1
+        let ticket=generation
+        let mode=recordMode
+        if draft.isEmpty {resetAnswer()}
+        adding=true;busy=true;failed=false;sendAfterAdd=false
+        status="正在加图…"
+        job=Task { [weak self] in
+            guard let self,self.generation==ticket else {return}
+            do {
+                let frame=try await target.capture()
+                guard self.generation==ticket else {return}
+                let shot=try await Task.detached(priority:.userInitiated) {
+                    let snap=try Snapshot.extract(frame,chrome:target.chrome,ability:true,scanReading:false)
+                    return try AbilityFrame(snap.clips[0],mode:mode)
+                }.value
+                guard self.generation==ticket else {return}
+                guard !self.draft.contains(where:{$0.clip.key==shot.clip.key}) else {
+                    throw Failure(error:"画面重复，未加入")
+                }
+                guard self.draft.reduce(shot.encodedSize,{$0+$1.encodedSize})<=12*1024*1024 else {
+                    throw Failure(error:"整组过大，请删图或缩小窗口")
+                }
+                self.draft.append(shot)
+                self.captured+=1
+                self.status="已暂存 \(self.draft.count)/4 · 未发送"
+                self.adding=false;self.busy=false
+                if self.sendAfterAdd {self.sendAfterAdd=false;self.readOnce()}
+            } catch {
+                guard self.generation==ticket else {return}
+                self.adding=false;self.busy=false;self.sendAfterAdd=false;self.failed=true
+                self.status=error.localizedDescription
+            }
+        }
+    }
+
+    private func sendDraft() {
+        generation+=1
+        sentFrames=draft
+        clearDraft()
+        busy=true;failed=false;reuse=0
+        captureMode=sentFrames.map(\.mode).reduce(recordMode){$0.rawValue<$1.rawValue ? $0:$1}
+        captureDate=Date();requestStart=submitted
+        phases=["按截图顺序发送 \(sentFrames.count) 张 · 不含暂存时间"]
+        watch.start()
+        do {try analyze(Snapshot(clips:sentFrames.map(\.clip),grouped:false),generation)}
+        catch {fail(error)}
+    }
+
     func readOnce() {
+        // A quick confirmation while the last frame is encoding must not take another shot.
+        if adding {sendAfterAdd=true;return}
         guard ready,canCapture,let target else {return}
+        if !draft.isEmpty {sendDraft();return}
+        sentFrames=[]
         generation+=1
         let ticket=generation
         failed=false;busy=true;reply=nil;preview=nil;reuse=0;review=ReviewState()
@@ -421,10 +564,12 @@ final class Practice:ObservableObject {
     }
     private func analyze(_ snap:Snapshot,_ ticket:Int,retry:Bool=false) throws {
         let encodingStart=watch.elapsed
-        let keys=snap.keys
-        let missing=keys.indices.filter{cache[keys[$0]]==nil}
+        // A batch is one request, not a set of independent cacheable personality tiles.
+        let batch = !sentFrames.isEmpty
+        let keys=batch ? [snap.keys.joined(separator:"|")]:snap.keys
+        let missing=keys.indices.filter{batch || cache[keys[$0]]==nil}
         reuse=keys.count-missing.count
-        let all=try snap.compose(Array(keys.indices))
+        let all=try batch ? snap.clips[0].image:snap.compose(Array(keys.indices))
         preview=NSImage(cgImage:all,size:.zero)
         review.tiles=snap.grouped ? keys.count:0
         if missing.isEmpty,let prior=cache[keys[0]] {
@@ -438,19 +583,25 @@ final class Practice:ObservableObject {
             status="\(result.answerSource) · \(result.items.count) 题 · 本地复用"
             onFinish?();return
         }
-        let cg=try missing.count==keys.count ? all:snap.compose(missing)
-        guard let png=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
-              png.count<=9*1024*1024 else {throw Failure(error:"图片过大，请缩小练习窗口")}
-        if isAbility {phases.append(String(format:"合成与编码 %.2f 秒",watch.elapsed-encodingStart))}
+        let png:Data
+        if let first=sentFrames.first {png=first.png}
+        else {
+            let cg=try missing.count==keys.count ? all:snap.compose(missing)
+            guard let data=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
+                  data.count<=9*1024*1024 else {throw Failure(error:"图片过大，请缩小练习窗口")}
+            png=data
+        }
+        if isAbility && !batch {phases.append(String(format:"合成与编码 %.2f 秒",watch.elapsed-encodingStart))}
         attemptStart=watch.elapsed
         if bridge==nil {bridge=try makePipe()}
         submitted+=1
-        if let reading=snap.reading {
+        if batch {status="正在分析 \(sentFrames.count) 张截图…"}
+        else if let reading=snap.reading {
             status=reading.reused ? "正文已复用 · 判断新设问…":"正在分析阅读题…"
         } else {status=snap.grouped ? "正在分析 \(missing.count) 题…":"正在分析截图…"}
         let prompt=Prompt(context:isAbility ? Profile(company:"",profile:""):context.forAnalysis,
                           png:png,history:isAbility ? [:]:history.hints,preferred:selectedModel,
-                          tiles:snap.grouped ? missing.count:0,ability:isAbility,reading:snap.reading?.input,retry:retry)
+                          tiles:snap.grouped ? missing.count:0,ability:isAbility,reading:snap.reading?.input,retry:retry,images:sentImages)
         let grouped=snap.grouped
         pending=snap
         bridge?.send(prompt){[weak self] result in
@@ -459,7 +610,7 @@ final class Practice:ObservableObject {
                 let raw=try result.get()
                 self.submitted+=max(0,(raw.attempts ?? 1)-1)
                 if grouped && raw.items.count != missing.count {throw Failure(error:"题数不一致，请重新截图")}
-                var pages=keys.map{self.cache[$0]?.items ?? []}
+                var pages=keys.map{batch ? []:self.cache[$0]?.items ?? []}
                 for (offset,i) in missing.enumerated() {pages[i]=grouped ? [raw.items[offset]]:raw.items}
                 let ids=pages.flatMap{$0.map(\.id)}
                 guard Set(ids).count==ids.count else {throw Failure(error:"题号重复，请重新截图")}
@@ -475,7 +626,7 @@ final class Practice:ObservableObject {
                     if grouped {part.items=[raw.items[offset]]}
                     let checked=self.isAbility ? part:self.history.check(part)
                     pages[i]=checked.items
-                    if !checked.items.isEmpty && !checked.items.contains(where:\.review) {
+                    if !batch && !checked.items.isEmpty && !checked.items.contains(where:\.review) {
                         self.cache[keys[i]]=checked
                         self.order.append(keys[i])
                         if self.order.count>320 {self.cache.removeValue(forKey:self.order.removeFirst())}
@@ -510,12 +661,17 @@ final class Practice:ObservableObject {
         busy=true
         status="Astra 正在独立验算…"
         do {
-            guard let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil),
-                  let data=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
-                  data.count<=9*1024*1024 else {throw Failure(error:"验算图片过大，请缩小窗口后重截")}
+            let data:Data
+            if let first=sentFrames.first {data=first.png}
+            else {
+                guard let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil),
+                      let png=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
+                      png.count<=9*1024*1024 else {throw Failure(error:"验算图片过大，请缩小窗口后重截")}
+                data=png
+            }
             if bridge==nil {bridge=try makePipe()}
             let prompt=Prompt(context:isAbility ? Profile(company:"",profile:""):context.forAnalysis,
-                              png:data,history:[:],preferred:.astra,tiles:review.tiles,ability:isAbility,verify:true)
+                              png:data,history:[:],preferred:.astra,tiles:review.tiles,ability:isAbility,verify:true,images:sentImages)
             submitted+=1
             bridge?.send(prompt){ [weak self] response in
                 guard let self,self.generation==ticket,self.active,self.review.working else {return}

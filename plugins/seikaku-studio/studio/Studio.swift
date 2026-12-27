@@ -10,6 +10,7 @@ struct Panel:View {
     @Environment(\.colorScheme) private var scheme
     @State private var inspect=false
     @State private var preview=false
+    @State private var page=0
     @State private var copied=false
 
     var portraitSetup:some View {
@@ -96,7 +97,7 @@ struct Panel:View {
                         Text("数量、言语、逻辑、图形、空间及其他类别")
                     }
                 }.labelStyle(.titleAndIcon)
-                Text("请让题干、材料和全部选项同屏可见。顶栏显示题号与答案，点结果查看依据或算式。")
+                Text("单图按 \(model.shortcut.rawValue)。多图每张按 \(model.appendShortcut.rawValue) 暂存，最多 4 张，再按 \(model.shortcut.rawValue) 只发送已存图。⌥ Esc 取消暂存或分析。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             } else {
                 IntensityControl(value:$model.intensity)
@@ -117,16 +118,34 @@ struct Panel:View {
                 Text("模型请求 \(model.submitted) 次").foregroundStyle(.secondary)
                 Spacer()
                 if let image=model.preview {
-                    Button("查看裁图"){preview.toggle()}.popover(isPresented:$preview) {
-                        Image(nsImage:image).resizable().scaledToFit().frame(width:460,height:395)
+                    Button(model.sentFrames.count>1 ? "查看 \(model.sentFrames.count) 张":"查看裁图"){
+                        page=0;preview.toggle()
+                    }.popover(isPresented:$preview) {
+                        VStack {
+                            if model.sentFrames.count>1 {
+                                Picker("题图",selection:$page) {
+                                    ForEach(model.sentFrames.indices,id:\.self){i in Text("图 \(i+1)").tag(i)}
+                                }.pickerStyle(.segmented).frame(width:300)
+                            }
+                            Image(nsImage:model.sentFrames.indices.contains(page) ? model.sentFrames[page].image:image)
+                                .resizable().scaledToFit().frame(width:460,height:395)
+                        }.padding(8)
                     }
+                    if model.canSupplement {Button("补图"){model.supplement()}.help("取回上次题图并继续加图")}
                 }
                 Button {model.verify()} label:{Label("Astra 验算",systemImage:"checkmark.seal")}
                     .disabled(!model.canVerify)
-                    .help("将上次截图交给 Astra 高推理独立复核，使用 Codex 额度。保留原答案。")
+                    .help("将上次发送的全部题图交给 Astra 高推理独立复核，使用 Codex 额度。保留原答案。")
             }
+            if model.collecting {DraftStrip(model:model)}
             ScrollView {
                 VStack(alignment:.leading,spacing:8) {
+                    if model.isAbility {
+                        if !model.picking && model.target != nil && (!model.appendBound || !model.cancelBound) {
+                            Text((model.appendBound ? "":"加图键不可用。")+(model.cancelBound ? "":"取消键不可用。")+"请点击对应按钮。")
+                                .foregroundStyle(.orange).font(.callout)
+                        }
+                    }
                     if model.review.working || model.review.result != nil || model.review.error != nil {
                         VerificationCard(model:model)
                         Text("原答案").font(.headline).padding(.top,4)
@@ -177,6 +196,8 @@ struct Panel:View {
                                     }
                                 }
                         }
+                    } else if model.collecting {
+                        Text("可滚动或切换小问后继续加图。发送只提交已暂存的图片。").foregroundStyle(.secondary)
                     } else if !model.busy {
                         Text(model.isAbility ? "按快捷键或点「截图」，这里会显示参考答案和判断依据。":"截图后，这里会显示题目和模拟建议。").foregroundStyle(.secondary).padding(.vertical,12)
                     }
@@ -251,9 +272,12 @@ struct Panel:View {
                 Spacer()
                 if model.active {
                     Button("返回顶栏"){model.compact?(true)}.disabled(model.picking || model.target==nil)
-                    CaptureClock(model:model)
-                    if !model.analyzing {
-                        Button("截图"){model.readOnce()}.disabled(!model.canCapture)
+                    if model.collecting {
+                        Button("取消"){model.cancelCurrent()}
+                    } else {CaptureClock(model:model)}
+                    if !model.busy {
+                        if model.isAbility {Button("加图"){model.appendShot()}.disabled(!model.canAppend)}
+                        Button(model.actionTitle){model.readOnce()}.disabled(!model.canCapture)
                             .modifier(Shutter(count:model.captured,moving:model.panel.motion))
                     }
                     Button("完成"){model.finish()}.disabled(model.picking).buttonStyle(.borderedProminent).tint(accent)

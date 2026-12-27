@@ -73,6 +73,7 @@ struct Island:View {
         return (5...6).contains(count) ? 3:min(count,4)
     }
     static func size(_ model:Practice,attached:Bool)->NSSize {
+        if model.collecting {return NSSize(width:456,height:99)}
         let rows=model.reply?.items ?? []
         var width:CGFloat=456,height:CGFloat=42
         if attached {
@@ -127,17 +128,49 @@ struct Island:View {
                 .symbolEffect(.bounce,value:model.panel.motion ? model.captured:0)
         } else {Circle().fill(color).frame(width:7,height:7)}
     }
+    private var draftHeader:some View {
+        HStack(spacing:9) {
+            Text("暂存 \(model.draft.count)/4").fontWeight(.semibold).foregroundStyle(color)
+            Spacer(minLength:0)
+            Button {model.appendShot()} label:{
+                Text("＋ 加图"+(model.appendBound ? " "+model.appendShortcut.rawValue:""))
+            }.disabled(!model.canAppend).help("只暂存当前画面，最多四张")
+            Button {model.readOnce()} label:{
+                Text("发送"+(model.keyBound ? " "+model.shortcut.rawValue:""))
+                    .fontWeight(.semibold).foregroundStyle(color).padding(.horizontal,9)
+                    .frame(height:24).background(color.opacity(0.16),in:Capsule())
+            }.disabled(!model.canCapture).help("仅发送已暂存的图片，不再截图")
+            Button(model.cancelBound ? "取消 ⌥Esc":"取消"){model.cancelCurrent()}
+            Button {model.compact?(false)} label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}
+                .help("展开主窗口")
+        }.font(.system(size:12)).buttonStyle(.plain).frame(height:24)
+    }
     private var header:some View {
-        HStack(spacing:7) {
+        HStack(spacing:showsVerification ? 5:7) {
             indicator.frame(width:14)
-            Text(showsVerification ? model.name:(model.reply?.topic?.components(separatedBy:" · ").first ?? model.name))
-                .fontWeight(.semibold).lineLimit(1).layoutPriority(1)
+            if !showsVerification && !model.canSupplement {
+                Text(model.reply?.topic?.components(separatedBy:" · ").first ?? model.name)
+                    .fontWeight(.semibold).lineLimit(1).layoutPriority(1)
+            }
             Text(model.copyHint ?? panelStatus).foregroundStyle(failed ? .orange:.white.opacity(0.74))
                 .lineLimit(1).minimumScaleFactor(0.75).help(model.review.error ?? model.status)
             Spacer(minLength:0)
-            CaptureClock(model:model).layoutPriority(2)
+            if model.busy || model.hasAnswer || !model.isAbility {
+                CaptureClock(model:model).layoutPriority(2)
+            }
             if showsVerification {verifyButton}
             if !model.analyzing && !model.review.working {
+                if model.isAbility {
+                    if model.canSupplement {
+                        Button("补图"){model.supplement()}.fixedSize().help("取回上次题图，继续加图后重新发送")
+                    }
+                    Button {model.appendShot()} label:{
+                        HStack(spacing:3) {
+                            Image(systemName:"plus.square.on.square")
+                            if !showsVerification && !model.canSupplement {Text("加图"+(model.appendBound ? " "+model.appendShortcut.rawValue:""))}
+                        }.frame(height:24).contentShape(Rectangle())
+                    }.fixedSize().disabled(!model.canAppend).help("新建一组，暂存第一张图")
+                }
                 Button {model.readOnce()} label:{
                     HStack(spacing:4){
                         Image(systemName:"camera.fill")
@@ -256,8 +289,10 @@ struct Island:View {
                     Capsule().fill(.white.opacity(0.24)).frame(width:34,height:1.5).padding(.top,1)
                 }
                 VStack(spacing:7) {
-                    header
-                    if h>42,model.isAbility,let result=model.review.result {
+                    if model.collecting {draftHeader} else {header}
+                    if h>42,model.collecting {
+                        DraftStrip(model:model)
+                    } else if h>42,model.isAbility,let result=model.review.result {
                         comparison(result)
                     } else if h>42,let rows=model.presented?.items,!rows.isEmpty {
                         Group { results(rows) }
@@ -269,8 +304,8 @@ struct Island:View {
                     .opacity(min(1,max(0,(h-15)/25)))
                     .allowsHitTesting(h>=38)
                     .accessibilityHidden(h<38)
-                if model.busy {
-                    ActivityGlow(shape:shape,tint:color,moving:moving)
+                if model.busy || model.collecting {
+                    ActivityGlow(shape:shape,tint:color,moving:moving && model.busy)
                 } else if failed || !attached {
                     shape.stroke(failed ? .orange:.white.opacity(0.15),lineWidth:failed ? 2:1)
                 }

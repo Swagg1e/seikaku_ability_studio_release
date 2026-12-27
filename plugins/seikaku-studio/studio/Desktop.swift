@@ -106,7 +106,11 @@ extension Studio:NSMenuDelegate {
         if model.active {
             add("显示练习浮窗","rectangle.topthird.inset.filled",#selector(showIsland),enabled:!model.picking && !model.showingSettings && !model.showingPreferences && model.target != nil)
             let hint=model.keyBound ? "    "+model.shortcut.rawValue:""
-            add("截图分析"+hint,"camera",#selector(captureFromMenu),enabled:model.canCapture)
+            add((model.collecting ? model.actionTitle:"截图分析")+hint,model.collecting ? "paperplane":"camera",#selector(captureFromMenu),enabled:model.canCapture)
+            if model.isAbility {
+                add("加图"+(model.appendBound ? "    "+model.appendShortcut.rawValue:""),"plus.square.on.square",#selector(appendFromMenu),enabled:model.canAppend)
+                add("取消暂存或请求"+(model.cancelBound ? "    ⌥ Esc":""),"xmark.circle",#selector(cancelFromMenu),enabled:model.canCancel)
+            }
             add("Astra 验算","checkmark.seal",#selector(verifyFromMenu),enabled:model.canVerify)
         } else if model.ready {
             add("开始练习","play",#selector(startFromMenu),enabled:model.target != nil && model.canSwitch)
@@ -176,6 +180,8 @@ extension Studio:NSMenuDelegate {
         model.selectModel(next)
     }
     @objc func togglePin() {model.pinned.toggle()}
+    @objc func appendFromMenu() {model.appendShot()}
+    @objc func cancelFromMenu() {model.cancelCurrent()}
     @objc func captureFromMenu() {model.readOnce()}
     @objc func verifyFromMenu() {
         guard model.canVerify else {return}

@@ -23,7 +23,7 @@ struct SessionTotals {
     func summary(_ mode:Exercise)->String {
         let labels=mode == .ability ? ("复算","推理"):("明确","推演")
         let mean=String(format:"%.1f",seconds/Double(max(1,pages)))
-        return "本轮 \(total) 题次 · \(labels.0) \(strong) · \(labels.1) \(weak) · 核对 \(review) · 平均 \(mean) 秒/图 · 自动复核 \(rechecks) 次"
+        return "本轮 \(total) 题次 · \(labels.0) \(strong) · \(labels.1) \(weak) · 核对 \(review) · 平均 \(mean) 秒/次 · 自动复核 \(rechecks) 次"
     }
 }
 
@@ -40,6 +40,7 @@ struct PracticeRecord:Codable {
     let reused:Int
     let items:[Row]
     let image:String?
+    var images:[String]?=nil
 }
 
 struct Journal {
@@ -98,19 +99,26 @@ struct Journal {
         try data.write(to:url,options:.withoutOverwriting)
         try fm.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)
     }
-    func append(_ record:PracticeRecord,png:Data?,mode:RecordMode) throws {
+    func append(_ record:PracticeRecord,png:Data?,mode:RecordMode,group:[Data]?=nil) throws {
         guard mode != .off else {return}
         _=try ensure(true)
         let key="studio-"+UUID().uuidString
-        let image=mode == .images && png != nil ? key+".png":nil
+        let data:[Data] = mode == .images ? (group ?? png.map{[$0]} ?? []):[]
+        let names=data.indices.map{ ($0==0 ? key:"studio-"+UUID().uuidString)+".png" }
         let entry=PracticeRecord(date:record.date,session:record.session,exercise:record.exercise,
             event:record.event,capture:record.capture,model:record.model,seconds:record.seconds,
-            requests:record.requests,reused:record.reused,items:record.items,image:image)
+            requests:record.requests,reused:record.reused,items:record.items,image:names.first,
+            images:names.count>1 ? names:nil)
         let json=try Self.encode(entry)
-        if let image,let png {try write(png,image)}
-        do {try write(json,key+".json")}
-        catch {
-            if let image {try? fm.removeItem(at:directory.appendingPathComponent(image))}
+        var written=[String]()
+        do {
+            for (bytes,name) in zip(data,names) {
+                try write(bytes,name)
+                written.append(name)
+            }
+            try write(json,key+".json")
+        } catch {
+            for name in written {try? fm.removeItem(at:directory.appendingPathComponent(name))}
             throw error
         }
     }

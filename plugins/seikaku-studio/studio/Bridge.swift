@@ -47,16 +47,21 @@ struct Prompt: Encodable {
     var verify=false
     var reading:ReadingInput?=nil
     var retry=false
-    private enum Key:String,CodingKey {case context,png,history,preferred,tiles,ability,verify,reading,retry}
+    var images:[Data]?=nil
+    private enum Key:String,CodingKey {case context,png,images,history,preferred,tiles,ability,verify,reading,retry}
     func encode(to encoder:Encoder) throws {
         var container=encoder.container(keyedBy:Key.self)
-        try container.encode(png,forKey:.png)
+        if ability,let images {
+            try container.encode(images,forKey:.images)
+        } else {
+            try container.encode(png,forKey:.png)
+        }
         try container.encode(preferred,forKey:.preferred)
         if verify {try container.encode(true,forKey:.verify)}
         if ability {
             try container.encode(true,forKey:.ability)
             if !verify {
-                try container.encodeIfPresent(reading,forKey:.reading)
+                if images==nil {try container.encodeIfPresent(reading,forKey:.reading)}
                 if retry && preferred == .auto {try container.encode(true,forKey:.retry)}
             }
         } else {
@@ -189,6 +194,8 @@ final class Bridge:AnalysisPipe {
     init() throws {
         worker.executableURL = URL(fileURLWithPath:"/usr/bin/python3")
         worker.arguments = ["-I", "-B", Bundle.main.url(forResource:"engine", withExtension:"py")!.path]
+        // Cancelling during a large write closes the pipe while the encoder can still be running.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1)
         worker.standardInput = input
         worker.standardOutput = output
         worker.standardError = FileHandle.nullDevice
@@ -209,6 +216,7 @@ final class Bridge:AnalysisPipe {
             let result = Result<Reply,Error> {
                 var message = try JSONEncoder().encode(request)
                 message.append(10)
+                guard worker.isRunning else {throw Failure(error:"分析已取消")}
                 try input.fileHandleForWriting.write(contentsOf:message)
                 var data = Data()
                 while data.last != 10 {

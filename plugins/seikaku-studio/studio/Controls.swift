@@ -1,6 +1,43 @@
 import SwiftUI
 import ScreenCaptureKit
 
+// The same numbered previews are used in the top panel and the main window.
+struct DraftStrip:View {
+    @ObservedObject var model:Practice
+    @State private var inspecting:String?
+    var body:some View {
+        HStack(spacing:9) {
+            ForEach(Array(model.draft.enumerated()),id:\.element.clip.key) { index,frame in
+                ZStack(alignment:.topTrailing) {
+                    Button {
+                        inspecting=frame.clip.key
+                    } label:{
+                        Image(nsImage:frame.image).resizable().scaledToFit()
+                            .frame(width:62,height:42).background(Color.white,in:RoundedRectangle(cornerRadius:6))
+                            .clipShape(RoundedRectangle(cornerRadius:6))
+                            .overlay(alignment:.bottomLeading) {
+                                Text("\(index+1)").font(.system(size:10,weight:.bold))
+                                    .foregroundStyle(.white).frame(width:15,height:15)
+                                    .background(.black.opacity(0.78),in:Circle()).padding(2)
+                            }
+                    }.help("放大第 \(index+1) 张")
+                        .popover(isPresented:Binding(get:{inspecting==frame.clip.key},set:{if !$0 {inspecting=nil}})) {
+                            Image(nsImage:frame.image).resizable().scaledToFit().frame(width:460,height:395)
+                        }
+                    Button {model.removeShot(index)} label:{
+                        Image(systemName:"xmark.circle.fill").symbolRenderingMode(.palette)
+                            .foregroundStyle(.white,Color.gray).font(.system(size:15))
+                    }.offset(x:4,y:-4).disabled(!model.canCapture).help("移除第 \(index+1) 张")
+                }
+            }
+            Spacer(minLength:0)
+            Text(model.failed ? model.status:(model.adding ? "正在加图…":"仅发已存图"))
+                .font(.system(size:11)).foregroundStyle(model.failed ? Color.orange:Color.secondary)
+                .lineLimit(2).fixedSize(horizontal:false,vertical:true)
+        }.buttonStyle(.plain).frame(height:46)
+    }
+}
+
 struct CaptureClock:View {
     @ObservedObject var model:Practice
     private var dial:some View {
@@ -8,7 +45,7 @@ struct CaptureClock:View {
         return Text(CaptureWatch.display(seconds))
             .font(.system(size:12,weight:.semibold,design:.monospaced))
             .foregroundStyle(seconds>=CaptureWatch.slowAfter ? Color.orange:Color.primary)
-            .fixedSize().help(String(format:"从截图开始计时，含重试等待时间。%.1f 秒",model.watch.elapsed))
+            .fixedSize().help(String(format:"单图从截图、多图从发送开始计时，含重试等待时间。%.1f 秒",model.watch.elapsed))
             .accessibilityLabel("截图耗时 \(seconds) 秒")
     }
     @ViewBuilder var body:some View {
@@ -28,7 +65,7 @@ struct CaptureClock:View {
                     Button {model.cancelAnalysis()} label:{
                         HStack(spacing:3) {Image(systemName:"xmark.circle");Text("取消")}
                             .frame(height:23).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("取消本题，保留窗口和进度。已发送的请求仍可能消耗额度。")
+                    }.buttonStyle(.plain).help((model.cancelBound ? "⌥Esc · ":"")+"取消本题，保留窗口和进度。已发送的请求仍可能消耗额度。")
                         .accessibilityLabel("取消本题分析")
                 }.fixedSize()
             }.fixedSize()

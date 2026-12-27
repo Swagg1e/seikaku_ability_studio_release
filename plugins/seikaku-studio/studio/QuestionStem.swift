@@ -91,7 +91,7 @@ extension Practice {
         copyTask=Task { @MainActor [weak self] in
             guard !Task.isCancelled,let self else {return}
             var stem=row.kind=="ability" ? row.stem:row.cue
-            if stem==nil && (row.topic==nil || ["数字填空","组合选择"].contains(row.topic ?? "")) {
+            if stem==nil && self.sentFrames.count<=1 && (row.topic==nil || ["数字填空","组合选择"].contains(row.topic ?? "")) {
                 if self.stemLines==nil,let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil) {
                     let lines=await Task.detached(priority:.userInitiated){QuestionStem.scan(cg)}.value
                     guard !Task.isCancelled,self.preview===image else {return}

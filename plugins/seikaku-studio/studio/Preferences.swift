@@ -64,8 +64,8 @@ struct QuotaFooter:View {
                 .popover(isPresented:$showInfo) {
                     VStack(alignment:.leading,spacing:10) {
                         Label("额度和隐私",systemImage:"info.circle").font(.headline)
-                        Text("按快捷键或点截图才会读取选定窗口。部分言语题发送本机识别的题目文字，其他能力题和读图复核发送题图。性格练习发送题图、画像和本次参照。请避免显示无关内容。")
-                        Text("等待 10 秒后可用原截图重试，会额外请求模型。取消不能退回已消耗的额度。自动模式可能用 Sol 再请求一次。Astra 独立验算使用上次题图，性格练习另附画像。")
+                        Text("截图或加图时才读取选定窗口。加图只在本机暂存，确认发送时提交全部已存图。部分单图言语题发送本机识别的文字，其他能力题和读图复核发送题图。性格练习发送题图、画像和本次参照。请避免显示无关内容。")
+                        Text("等待 10 秒后可用原图或整组图重试，会额外请求模型。取消不能退回已消耗的额度。自动模式可能用 Sol 再请求一次。Astra 独立验算使用上次题图，性格练习另附画像。")
                         Text("此处不查询账户余量。请遵守测评规则，自行核对、填写和提交。").foregroundStyle(.secondary)
                     }.fixedSize(horizontal:false,vertical:true).padding(18).frame(width:350)
                 }
@@ -135,10 +135,13 @@ private struct RecordSettings:View {
                                     }
                                 }
                             }
-                            if let image=entry.image, image.hasPrefix("studio-"),image.hasSuffix(".png"),
-                               UUID(uuidString:String(image.dropFirst(7).dropLast(4))) != nil {
-                                Button("在访达中查看题图"){
-                                    NSWorkspace.shared.activateFileViewerSelecting([model.journal.directory.appendingPathComponent(image)])
+                            let images=(entry.images ?? entry.image.map{[$0]} ?? []).filter {
+                                $0.hasPrefix("studio-") && $0.hasSuffix(".png") &&
+                                UUID(uuidString:String($0.dropFirst(7).dropLast(4))) != nil
+                            }
+                            if !images.isEmpty {
+                                Button(images.count>1 ? "在访达中查看 \(images.count) 张题图":"在访达中查看题图"){
+                                    NSWorkspace.shared.activateFileViewerSelecting(images.map{model.journal.directory.appendingPathComponent($0)})
                                 }
                             }
                         } label:{

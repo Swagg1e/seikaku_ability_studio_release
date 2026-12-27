@@ -42,7 +42,7 @@ final class TopPanel:NSPanel {
     private(set) var running=false
     private var destination=NSRect.zero
     private var event:Event {
-        Event(busy:model.busy,review:model.review.working,answer:model.hasAnswer,failed:model.failed || model.review.error != nil,
+        Event(busy:model.busy || model.collecting,review:model.review.working,answer:model.hasAnswer,failed:model.failed || model.review.error != nil,
               shot:model.captured,exercise:model.exercise,hold:model.holdResults,dwell:model.panel[model.exercise],mode:model.panel.mode)
     }
     private struct Event:Equatable {
@@ -146,7 +146,7 @@ final class TopPanel:NSPanel {
         deadline=CACurrentMediaTime()+time
         dismissal=Task { [weak self] in
             do {try await Task.sleep(nanoseconds:UInt64(time*1e9))} catch {return}
-            guard let self,self.running,!self.hovering,!self.model.busy else {return}
+            guard let self,self.running,!self.hovering,!self.model.busy,!self.model.collecting else {return}
             self.deadline=nil;self.remaining=nil
             self.folded=true
             self.resize(seconds:0.30)

@@ -284,7 +284,7 @@ class Session:
             return msg["result"]
 
     def connect(self):
-        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.9.0"))
+        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.10.0"))
         self.send(dict(method="initialized"))
         acct=self.request("account/read",refreshToken=False).get("account")
         if not acct or acct["type"]!="chatgpt":
@@ -318,9 +318,9 @@ class Session:
             raw=self.ask(None,*request,None)
             items=ability.reading_result(reading,raw)
         else:
-            items=ability.process(self.ability_turn(png))
+            items=ability.process(self.ability_turn(png),batch=isinstance(png,list))
         for row in items:row["sourceModel"]=self.model
-        unresolved=[r["id"] for r in items if r["review"] and r.get("issue")!="单位核对"]
+        unresolved=[r["id"] for r in items if r["review"] and r.get("issue") not in ("单位核对","题面不全")]
         attempts=1
         timing={"first":round(time.monotonic()-start,3),"model":self.model}
         if (automatic and not manual_retry and self.model==MODELS["terra"] and
@@ -334,7 +334,7 @@ class Session:
                              {"task":"独立复核指定题目","ids":unresolved},png)
             else:
                 raw=self.ability_turn(png)
-            retry=ability.process(raw)
+            retry=ability.process(raw,batch=isinstance(png,list))
             for row in retry:row["sourceModel"]=self.model
             # Preserve verified rows when the second pass sees fewer items.
             if not items:
@@ -392,7 +392,7 @@ class Session:
         try:
             if profile is None:
                 raw=self.ask(None,ability.INSTRUCTIONS+"\n独立验算。仔细核对图中单位、行列、括号、选项顺序和题号。方程代回检验。reason 给出简明可核查的计算依据。",ability.SCHEMA,{"task":"独立验算"},png)
-                return dict(items=ability.process(raw,review_model=True),model=self.model,
+                return dict(items=ability.process(raw,review_model=True,batch=isinstance(png,list)),model=self.model,
                             auth="chatgpt",turn=self.turn,attempts=1)
             return self.analyze(profile,png,{},tiles)
         finally:
@@ -400,6 +400,8 @@ class Session:
             self.thread=None
 
     def ask(self,profile,instruction,schema,payload,png):
+        if isinstance(png,list):
+            instruction+=ability.BATCH_INSTRUCTIONS
         if not self.thread or self.context!=(profile,instruction) or self.turn>=12:
             t=self.request("thread/start",ephemeral=True,cwd=self.wd,sandbox="read-only",approvalPolicy="never",
                            modelProvider="openai",baseInstructions=instruction,model=self.preferred)
@@ -413,7 +415,11 @@ class Session:
             self.turn=0
         self.turn+=1
         parts=[dict(type="text",text=json.dumps(payload,ensure_ascii=False,separators=(",",":")))]
-        if png is not None:parts.append(dict(type="image",url="data:image/png;base64,"+png))
+        if png is not None:
+            frames=png if isinstance(png,list) else [png]
+            for index,frame in enumerate(frames,1):
+                if len(frames)>1:parts.append(dict(type="text",text=f"截图 {index}/{len(frames)}"))
+                parts.append(dict(type="image",url="data:image/png;base64,"+frame))
         turn=self.request("turn/start",threadId=self.thread,effort=self.effort,input=parts,
                           outputSchema=schema)["turn"]["id"]
         answer=None
@@ -432,6 +438,23 @@ class Session:
                 if done["status"]!="completed" or not answer:
                     raise RuntimeError((done.get("error") or {}).get("message","未返回分析结果")[:180])
                 return json.loads(answer)
+
+
+def checked_images(req):
+    # Keep the single-image protocol for legacy clients. Never accept paths or extra context.
+    if "images" in req:
+        frames=req["images"]
+        if (req.get("ability") is not True or "reading" in req or "png" in req or
+                not isinstance(frames,list) or not 1<=len(frames)<=4):
+            raise ValueError("仅能力练习可按顺序提交 1 至 4 张截图")
+    else:
+        frames=[req.get("png")]
+    if not all(isinstance(x,str) for x in frames) or sum(map(len,frames))>12*1024*1024:
+        raise ValueError("图片过大或格式错误")
+    for frame in frames:
+        if not base64.b64decode(frame,validate=True).startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("图片过大或格式错误")
+    return frames if "images" in req else frames[0]
 
 
 def main():
@@ -455,7 +478,7 @@ def main():
                     raise ValueError("验算需要 Astra 高推理")
                 is_ability=req.get("ability") is True
                 if is_ability:
-                    allowed={"ability","png","preferred"}
+                    allowed={"ability","png","images","preferred"}
                     if not verify:allowed.update(("reading","retry"))
                     if (set(req)-allowed or "preferred" not in req or type(req.get("retry",False)) is not bool
                             or (req.get("retry") and req["preferred"]!="auto")):
@@ -467,10 +490,7 @@ def main():
                 tiles = req.get("tiles",0)
                 if type(tiles) is not int or not 0 <= tiles <= 32:
                     raise ValueError("截图范围异常")
-                png = req.get("png")
-                if (not isinstance(png,str) or len(png)>12*1024*1024 or
-                        not base64.b64decode(png,validate=True).startswith(b"\x89PNG\r\n\x1a\n")):
-                    raise ValueError("图片过大或格式错误")
+                png=checked_images(req)
                 signal.alarm(150 if verify else 90)
                 connecting=time.monotonic()
                 if not session:
