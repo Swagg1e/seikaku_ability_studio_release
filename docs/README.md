@@ -2,7 +2,9 @@
 
 ![应用版本](assets/version.svg)　macOS 15 及以上版本　·　[项目首页](../README.md)
 
-Seikaku Studio 用于性格练习，Ability Studio 用于能力练习。两个模式共用一个应用和一套 Codex 插件。
+在 Mac 上，您可以通过 ChatGPT 客户端的 Codex 模式安装、启动和更新 Studio。Seikaku Studio 用于性格练习，Ability Studio 用于能力练习。两种模式共用一个应用和一套 Codex 插件。
+
+初次使用，请先阅读[安装与更新](安装与更新.md#首次安装)，再到[练习流程](使用手册.md#练习流程)选择启动指令。
 
 ## 章节目录
 
