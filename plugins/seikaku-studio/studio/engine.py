@@ -284,7 +284,7 @@ class Session:
             return msg["result"]
 
     def connect(self):
-        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.8.2"))
+        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.9.0"))
         self.send(dict(method="initialized"))
         acct=self.request("account/read",refreshToken=False).get("account")
         if not acct or acct["type"]!="chatgpt":
@@ -303,14 +303,16 @@ class Session:
         if reading is not None:
             try:request=ability.reading_request(reading)
             except ValueError:pass
-        # Only a user-initiated retry of a validated GAB page changes priority.
-        # Keep the saved preference automatic for the next screenshot.
+        # A manual retry changes only this attempt. Never silently substitute a different model.
         chosen=preferred
         if automatic:
-            chosen="sol" if manual_retry and request and reading["format"]=="gab" else "terra"
+            chosen="terra"
+            if manual_retry and reading is None:chosen="astra"
+            elif manual_retry and request and reading["format"]=="gab":chosen="sol"
         self.choose(chosen)
-        if not automatic and self.preferred!=MODELS[chosen]:
-            raise ValueError("所选模型不可用，请切换模型")
+        if (not automatic or manual_retry) and self.preferred!=MODELS[chosen]:
+            raise ValueError(chosen.capitalize()+" 暂不可用，请切换模型或重新截图")
+        start=time.monotonic()
         if request:
             self.thread=None
             raw=self.ask(None,*request,None)
@@ -320,9 +322,11 @@ class Session:
         for row in items:row["sourceModel"]=self.model
         unresolved=[r["id"] for r in items if r["review"] and r.get("issue")!="单位核对"]
         attempts=1
-        if (automatic and self.model==MODELS["terra"] and
+        timing={"first":round(time.monotonic()-start,3),"model":self.model}
+        if (automatic and not manual_retry and self.model==MODELS["terra"] and
                 (not items or unresolved) and
                 practice_model(self.catalog,"sol")==MODELS["sol"]):
+            start=time.monotonic()
             self.choose("sol")
             if unresolved and len(unresolved)<len(items) and all(re.fullmatch(r"[0-9]{1,5}",x) for x in unresolved):
                 self.thread=None
@@ -340,16 +344,17 @@ class Session:
                         and retry[0].get("topic")==items[0].get("topic")):
                     items=retry
             else:
-                by_id={r["id"]:r for r in retry}
+                by_id=ability.matching_rows(items,retry)
                 # Match by question and option order, never by position in a shorter reply.
                 for i,first in enumerate(items):
                     second=by_id.get(first["id"])
                     if first["id"] not in unresolved or not second or second["review"]:continue
-                    if first.get("topic")!=second.get("topic"):continue
-                    if list(map(ability.option_key,first["options"]))!=list(map(ability.option_key,second["options"])):continue
+                    if not ability.compatible(first,second):continue
+                    if len(first["id"])>len(second["id"]):second["id"]=first["id"]
                     items[i]=second
             attempts=2
-        return dict(items=items,model=self.model,auth="chatgpt",turn=self.turn,attempts=attempts)
+            timing["second"]=round(time.monotonic()-start,3)
+        return dict(items=items,model=self.model,auth="chatgpt",turn=self.turn,attempts=attempts,timing=timing)
 
     def analyze(self,profile,png,history=None,tiles=0):
         instruction = TILE_INSTRUCTION if tiles else INSTRUCTION
@@ -452,7 +457,8 @@ def main():
                 if is_ability:
                     allowed={"ability","png","preferred"}
                     if not verify:allowed.update(("reading","retry"))
-                    if set(req)-allowed or "preferred" not in req or type(req.get("retry",False)) is not bool:
+                    if (set(req)-allowed or "preferred" not in req or type(req.get("retry",False)) is not bool
+                            or (req.get("retry") and req["preferred"]!="auto")):
                         raise ValueError("能力练习不接收画像、历史或额外输入")
                 elif set(req)-{"context","png","tiles","preferred","history"}:
                     raise ValueError("仅支持单次窗口截图")
@@ -466,10 +472,12 @@ def main():
                         not base64.b64decode(png,validate=True).startswith(b"\x89PNG\r\n\x1a\n")):
                     raise ValueError("图片过大或格式错误")
                 signal.alarm(150 if verify else 90)
+                connecting=time.monotonic()
                 if not session:
                     session=Session(wd)
                     stack.callback(session.close)
                     session.connect()
+                connected=time.monotonic()-connecting
                 if verify:
                     result=session.verify(png,None if is_ability else profile,tiles)
                 elif is_ability:
@@ -480,7 +488,8 @@ def main():
                     if session.preferred!=MODELS[name]:
                         raise ValueError("所选模型不可用，请切换模型")
                     result=session.analyze(profile,png,req.get("history"),tiles)
-                result["seconds"]=round(time.monotonic()-start,2)
+                if "timing" in result:result["timing"]["connect"]=round(connected,3)
+                result["seconds"]=round(time.monotonic()-start,3)
                 print(json.dumps(result,ensure_ascii=False),flush=True)
             except Exception as e:
                 print(json.dumps(dict(error=str(e)[:200]),ensure_ascii=False),flush=True)

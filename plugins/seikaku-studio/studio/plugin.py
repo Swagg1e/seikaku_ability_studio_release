@@ -29,7 +29,7 @@ ABILITY_TOOL=dict(name="ability_studio_launch",
     description="启动 Ability Studio，通用级入口，适用于各类别获准的网测模拟练习，自动识别题型。启动时不读取文件、网页或画像。由用户选择窗口并触发截图。",
     inputSchema=dict(type="object",additionalProperties=False,
                      properties=dict(preferred=dict(type="string",enum=["auto",*MODELS],
-                         description="auto 首答优先 Terra。GAB 手动重试或结果待核对时优先 Sol。可指定固定模型。"))))
+                         description="auto 首答优先 Terra，按需由 Sol 复核。等待满 10 秒后，普通读图可手动用 Astra 重试，GAB 用 Sol。可指定固定模型。"))))
 
 def launch_ability(args):
     if not isinstance(args,dict) or set(args)-{"preferred"} or args.get("preferred","auto") not in ("auto",*MODELS):
@@ -84,7 +84,7 @@ def open_app(context):
 def handle(method, params):
     if method=="initialize":
         return dict(protocolVersion=params.get("protocolVersion","2024-11-05"),capabilities={"tools":{}},
-                    serverInfo=dict(name="seikaku-studio",version="2.8.2"))
+                    serverInfo=dict(name="seikaku-studio",version="2.9.0"))
     if method=="ping": return {}
     if method=="tools/list": return dict(tools=[TOOL,ABILITY_TOOL,update_check.TOOL])
     if method=="tools/call" and params.get("name")==update_check.TOOL["name"]:

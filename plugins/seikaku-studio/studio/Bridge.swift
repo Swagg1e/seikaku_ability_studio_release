@@ -55,8 +55,8 @@ struct Prompt: Encodable {
         if verify {try container.encode(true,forKey:.verify)}
         if ability {
             try container.encode(true,forKey:.ability)
-            if let reading,!verify {
-                try container.encode(reading,forKey:.reading)
+            if !verify {
+                try container.encodeIfPresent(reading,forKey:.reading)
                 if retry && preferred == .auto {try container.encode(true,forKey:.retry)}
             }
         } else {
@@ -77,12 +77,20 @@ struct Row: Codable {
     var basis: String? = nil
     var derived: Bool? = nil
     var modelChoice:String? = nil
+    var rawID:String? = nil
+    var answerKind:String? = nil
+    var question:String? = nil
+    var labels:[String]? = nil
+    var picks:[Int]? = nil
+    var exactValue:String? = nil
+    var localConflict:Bool? = nil
     var topic:String? = nil
     var stem:String? = nil
     var evidence:String? = nil
     var issue:String? = nil
     var rawPick:String? = nil
     var sourceModel:String? = nil
+    var sourceTitle:String? {sourceModel?.split(separator:"-").last.map { $0.capitalized }}
     var confidence:String? = nil
     var typeCheck:String? = nil
     var rawReason:String? = nil
@@ -129,12 +137,32 @@ struct Row: Codable {
         return least.isEmpty ? choice : "最像 \(choice)   最不像 \(least)"
     }
 }
+// Timing belongs to one request. It never becomes part of a saved PracticeRecord.
+struct RequestTiming:Codable {
+    let model:String
+    let first:Double
+    var second:Double?
+    let connect:Double
+    var summary:String {
+        let title=model.split(separator:"-").last.map{$0.capitalized} ?? model
+        var phases=[String(format:"连接 %.2f 秒",connect),String(format:"%@ %.2f 秒",title,first)]
+        if let second {phases.append(String(format:"Sol 复核 %.2f 秒",second))}
+        return phases.joined(separator:" · ")
+    }
+}
 struct Reply: Codable {
     var items: [Row]
     let model, auth: String
     let turn: Int
     var seconds: Double
     var attempts:Int? = nil
+    var timing:RequestTiming? = nil
+    var diagnostics:[String]? = nil
+    var answerSource:String {
+        let sources=Set(items.compactMap(\.sourceTitle))
+        if sources.count>1 {return "多模型"}
+        return sources.first ?? modelTitle
+    }
     var topic:String? {
         let labels=Set(items.compactMap(\.topic))
         if labels.count>1 {return "混合题型"}

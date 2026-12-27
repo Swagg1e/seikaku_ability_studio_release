@@ -84,6 +84,8 @@ final class Practice:ObservableObject {
         var result:Reply?
         var error:String?
         var working=false
+        var started:TimeInterval?
+        var elapsed:Int {Int(max(0,ProcessInfo.processInfo.systemUptime-(started ?? ProcessInfo.processInfo.systemUptime)))}
     }
     @Published private(set) var review=ReviewState()
     @Published var showingSettings=false
@@ -213,10 +215,17 @@ final class Practice:ObservableObject {
     private var lastReading:ReadingScan?
     @Published private(set) var watch=CaptureWatch()
     private var pending:Snapshot?
+    private var phases=[String]()
+    private var attemptStart:TimeInterval=0
     var analyzing:Bool {busy && !review.working}
     var canRetry:Bool {analyzing && pending != nil && watch.retryDue}
     var prefersSolOnRetry:Bool {
         isAbility && selectedModel == .auto && pending?.reading?.input.format == "gab"
+    }
+    var retryTitle:String {
+        guard isAbility,selectedModel == .auto else {return "原模型重试"}
+        if prefersSolOnRetry {return "Sol 重试"}
+        return pending?.reading == nil ? "Astra 重试":"Terra 重试"
     }
     private func interrupt() {
         generation+=1
@@ -232,11 +241,12 @@ final class Practice:ObservableObject {
     }
     func retryAnalysis() {
         guard canRetry,let snap=pending else {return}
+        if isAbility {phases.append(String(format:"已中止等待 %.2f 秒",watch.elapsed-attemptStart))}
         interrupt()
         watch.retry()
         do {
             try analyze(snap,generation,retry:true)
-            if busy {status=prefersSolOnRetry ? "正在重试原题 · 优先 Sol…":"正在重试原题…"}
+            if busy {status=retryTitle+"中…"}
         } catch {fail(error)}
     }
     private var order=[String]()
@@ -366,6 +376,7 @@ final class Practice:ObservableObject {
         let ticket=generation
         failed=false;busy=true;reply=nil;preview=nil;reuse=0;review=ReviewState()
         status="正在截图…"
+        phases=[]
         captureMode=recordMode;captureDate=Date();requestStart=submitted
         watch.start()
         captured+=1
@@ -382,6 +393,7 @@ final class Practice:ObservableObject {
                 return
             }
             guard self.generation==ticket else {return}
+            let capturedAt=self.watch.elapsed
             self.status="提取可见题目…"
             do {
                 let ability=self.isAbility
@@ -390,6 +402,9 @@ final class Practice:ObservableObject {
                     try Snapshot.extract(frame,chrome:target.chrome,ability:ability,previous:previous)
                 }.value
                 guard self.generation==ticket else {return}
+                if ability {
+                    self.phases=[String(format:"截屏 %.2f 秒 · 提取 %.2f 秒",capturedAt,self.watch.elapsed-capturedAt)]
+                }
                 self.lastReading=snap.reading
                 try self.analyze(snap,ticket)
             } catch {
@@ -405,6 +420,7 @@ final class Practice:ObservableObject {
         onFinish?()
     }
     private func analyze(_ snap:Snapshot,_ ticket:Int,retry:Bool=false) throws {
+        let encodingStart=watch.elapsed
         let keys=snap.keys
         let missing=keys.indices.filter{cache[keys[$0]]==nil}
         reuse=keys.count-missing.count
@@ -416,13 +432,17 @@ final class Practice:ObservableObject {
             result.items=keys.flatMap{cache[$0]?.items ?? []}
             result.seconds=watch.elapsed
             result.attempts=0
+            result.timing=nil
+            result.diagnostics=isAbility ? phases+["本地复用，未请求模型"]:nil
             completePage(result,image:all,cached:true)
-            status="\(result.modelTitle) · \(result.items.count) 题 · 本地复用"
+            status="\(result.answerSource) · \(result.items.count) 题 · 本地复用"
             onFinish?();return
         }
         let cg=try missing.count==keys.count ? all:snap.compose(missing)
         guard let png=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
               png.count<=9*1024*1024 else {throw Failure(error:"图片过大，请缩小练习窗口")}
+        if isAbility {phases.append(String(format:"合成与编码 %.2f 秒",watch.elapsed-encodingStart))}
+        attemptStart=watch.elapsed
         if bridge==nil {bridge=try makePipe()}
         submitted+=1
         if let reading=snap.reading {
@@ -463,11 +483,17 @@ final class Practice:ObservableObject {
                 }
                 final.items=pages.flatMap{$0}
                 final.seconds=self.watch.elapsed
+                if self.isAbility {
+                    if let timing=raw.timing {self.phases.append(timing.summary)}
+                    let overhead=max(0,final.seconds-self.attemptStart-raw.seconds)
+                    self.phases.append(String(format:"通信与返回处理 %.2f 秒 · 共 %.2f 秒",overhead,final.seconds))
+                    final.diagnostics=self.phases+["答案来源 · "+final.answerSource]
+                }
                 self.failed=ids.isEmpty
                 self.completePage(final,image:all)
                 let reused=raw.attempts==2 ? " · 复核":(self.reuse>0 ? " · 复用 \(self.reuse)":"")
                 self.status=ids.isEmpty ? "未读到完整题目，请调整后重截":
-                    "\(final.modelTitle) · \(ids.count) 题"+reused
+                    "\(final.answerSource) · \(ids.count) 题"+reused
                 self.onFinish?()
             } catch {
                 self.bridge?.stop(); self.bridge=nil
@@ -480,7 +506,7 @@ final class Practice:ObservableObject {
         guard canVerify,let image=preview else {return}
         generation+=1
         let ticket=generation
-        review=ReviewState(tiles:review.tiles,working:true)
+        review=ReviewState(tiles:review.tiles,working:true,started:ProcessInfo.processInfo.systemUptime)
         busy=true
         status="Astra 正在独立验算…"
         do {

@@ -131,6 +131,13 @@ struct Panel:View {
                         VerificationCard(model:model)
                         Text("原答案").font(.headline).padding(.top,4)
                     }
+                    if let phases=model.reply?.diagnostics {
+                        DisclosureGroup("本题耗时与模型") {
+                            ForEach(phases.indices,id:\.self) { i in
+                                Text(phases[i]).font(.callout).frame(maxWidth:.infinity,alignment:.leading)
+                            }
+                        }.font(.callout).foregroundStyle(.secondary)
+                    }
                     if let rows=model.presented?.items {
                         ForEach(rows.indices,id:\.self){i in
                             let r=rows[i]
@@ -220,7 +227,7 @@ struct Panel:View {
             if model.isAbility {
                 VStack(alignment:.leading,spacing:6) {
                     Label(model.reply?.topic ?? "各类网测通用 · 自动识别题型",systemImage:"text.viewfinder").font(.headline)
-                    Text(model.selectedModel == .auto ? "首答优先 Terra。GAB 手动重试或结果待核对时优先 Sol。":"使用 \(model.selectedModel.title) 快速分析。更换模型后，下次截图生效。")
+                    Text(model.selectedModel == .auto ? "Terra 首答，按需用 Sol 复核。等满 10 秒，普通读图可用 Astra 重试，GAB 用 Sol。":"使用 \(model.selectedModel.title) 快速分析。更换模型后，下次截图生效。")
                         .font(.callout)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
                     .background(.teal.opacity(0.09),in:RoundedRectangle(cornerRadius:14))

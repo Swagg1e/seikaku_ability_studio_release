@@ -25,8 +25,14 @@ INSTRUCTIONS+="""
 INSTRUCTIONS+="""
 时间和单位：相对时间统一用未来正、过去负的有符号数，unit 写 年、ヶ月、分 等不含前後。钟点用24小时制数值，unit 写 时刻的日文「時刻」，含分钟时用自零时起的分钟数，unit=時刻分。时长与钟点分开。混合金额、速度、比率等先选统一单位算，保留选项原文。只在题意明确要求近似时选择最近项。
 以下 calc 可用单个特殊算式代替四则式，参数均为原题整数，不嵌套。linear(a,b,c,d,e,f) 表示 ax+by=c,dx+ey=f 求 x；gcd(a,b) 最大公约数；lcm(a,b) 最小公倍数；tiles(a,b) 同方向铺成正方形的最少矩形数；coins(d,e,金额1,金额2,...) 日本标准面额逐袋最少硬币时面额 d 与 e 的枚数总和；digit(被乘数,乘数,积) 乘数与积各一个未知数字都写#，求积中的未知数字。无可靠算式时用 text 给出依据。"""
+INSTRUCTIONS+="""
+作答控件优先。忽略悬浮窗、已选标记及其他软件显示的答案。大問 n/总数 只取 n 为 id。多小问分页只答激活的页签，sub 为该小问数字，非分页留空。question 写小问设问原文，无小问留空。labels 按页面顺序列明选项标签，例如 ["A","B","C","D"]，无标签或填空用 []。不要把正文的空位标签当选项。picks 默认 []。
+kind=fraction 题目要求约分分数、分数で回答或分子分母分栏。options 放一个最简分数字符串，分子/分母。pick=0，places=-1，unit 留空。formula 仍从原始数字列出准确算式，不先取近似。
+kind=multi 复选框或「すべて選び」等多选题。逐项核对，只把符合题意的全部位置写进 picks（从1计，可能仅一项），pick=0。options 抄全，stem 为原文首句，reason 简述证据。其余题只填 pick。组合内容写在一个单选按钮上仍是单选。
+ア、イ条件充分性用 text。分别检查仅ア、仅イ和合用能否唯一确定所问结果，注意上限、反例及同值，按页面选项顺序映射，reason 写关键界限或反例。词语关系比较方向，接续词看空位前后关系。"""
 S={"type":"string"}
-FIELDS={"id":S,"stem":S, "kind":{"type":"string","enum":["eq","calc","rule","text","word","blank","combo",*READING]},
+FIELDS={"id":S,"sub":S,"question":S,"stem":S, "kind":{"type":"string","enum":["eq","calc","rule","text","word","blank","fraction","multi","combo",*READING]},
+        "labels":{"type":"array","items":S},"picks":{"type":"array","items":{"type":"integer"}},
         "places":{"type":"integer"},
         "formula":S,"unit":S,"options":{"type":"array","items":S},
         "pick":{"type":"integer"},"reason":S,"complete":{"type":"boolean"}}
@@ -289,6 +295,7 @@ def rounded(value,places):
     return Fraction((1 if value>=0 else -1)*int(abs(value)*scale+Fraction(1,2)),scale)
 
 def blank(item,review_model):
+    fraction=item["kind"]=="fraction"
     unit=normal(item["unit"])
     formula=item["formula"].strip()
     guess=item["options"][0].strip() if len(item["options"])==1 else ""
@@ -299,14 +306,24 @@ def blank(item,review_model):
         t=normal(formula)
         need(any(op in t[1:] for op in "+-*/%"))
         value=rounded(solve(t),item.get("places",-1))
+        if fraction:
+            need(not unit and item.get("places",-1)==-1 and re.fullmatch(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:/\d+)?",normal(guess).replace(" ","")))
         need(number(guess,"")==value)
-        answer=display(value)+unit
+        answer=f"分子 {value.numerator}　分母 {value.denominator}" if fraction else display(value)+unit
         proof="本地复算与模型一致"
     except (ValueError,ArithmeticError):pass
-    row=dict(id=item["id"].strip(),kind="ability",topic="数字填空",choice=answer,least="",options=[unit],
+    row=dict(id=item["id"].strip(),kind="ability",topic="分数填空" if fraction else "数字填空",choice=answer,least="",options=[unit],
              cue=formula or "数值填空",reason=item["reason"].strip(),reference=proof,review=not answer,direction=0,axis="")
     row.update(rawPick=guess+unit if guess else "",evidence="verified" if answer else "review",issue=None if answer else "算式核对")
-    if review_model:row["modelChoice"]=guess+unit if guess and item["complete"] is True else ""
+    if answer:
+        row["exactValue"]=str(value)
+        if fraction:
+            value_text=f"{value.numerator}/{value.denominator}"
+            row["reference"]+=" · "+value_text
+            if guess!=value_text:row["reference"]+=f"（模型原答 {guess}）"
+    if review_model:
+        row["modelChoice"]=guess+unit if guess and item["complete"] is True else ""
+        row["localConflict"]=bool(row["modelChoice"] and not answer)
     return row
 
 def check_combination(formula,opts):
@@ -384,20 +401,109 @@ def first_sentence(text):
             return text[:i+1] if i<420 else ""
     return text if len(text)<=240 else ""
 
+def question_id(item):
+    raw=normal(item["id"])
+    sub=normal(item.get("sub",""))
+    match=re.fullmatch(r"(?:大問\s*)?([0-9]{1,5})(?:\s*/\s*[0-9]+)?(?:\s*\(\s*([0-9]{1,5})\s*\))?",raw)
+    if not match:
+        need(not sub)
+        return raw
+    main,inline=match.groups()
+    if sub:
+        need(re.fullmatch(r"[0-9]{1,5}",sub) and (not inline or inline==sub))
+    part=inline or sub
+    return main+"("+part+")" if part else main
+
+def compatible(a,b,short=False):
+    if a.get("topic")!=b.get("topic") or a.get("labels")!=b.get("labels"):return False
+    if short and a.get("answerKind")!=b.get("answerKind"):return False
+    if list(map(option_key,a["options"]))!=list(map(option_key,b["options"])):return False
+    for field in ("stem","question"):
+        left,right=normal(a.get(field,"")),normal(b.get(field,""))
+        if left and right and left!=right:return False
+        if short and left!=right:return False
+    return not short or bool(a.get("question") or a.get("stem"))
+
+def matching_rows(first,second):
+    """Only compare replies to the same image. Reserve exact IDs before trying short IDs."""
+    by_id={r["id"]:r for r in second}
+    reserved={r["id"] for r in first}&by_id.keys()
+    matches={k:by_id[k] for k in reserved}
+    candidates=[]
+    for a in first:
+        if a["id"] in reserved:continue
+        for b in second:
+            if b["id"] in reserved:continue
+            small,big=sorted((a["id"],b["id"]),key=len)
+            if (re.fullmatch(r"[0-9]{1,5}",small) and re.fullmatch(r"[0-9]{1,5}\("+small+r"\)",big)
+                    and compatible(a,b,short=True)):
+                candidates.append((a["id"],b["id"]))
+    for left,right in candidates:
+        if sum(x==left or y==right for x,y in candidates)==1:matches[left]=by_id[right]
+    return matches
+
+def explicit_selection(why,labels):
+    # Only an explicit answer list can signal a contradiction. Never promote prose to an answer.
+    match=re.search(r"(?:^|[。；;])\s*(?:选(?:择)?|答案(?:是|为)?|符合的是)\s*[:：]?\s*([A-P](?:\s*[,、和及]\s*[A-P])*)(?=[。；;\s]|$)",normal(why))
+    if match:return set(re.findall("[A-P]",match[1]))
+    match=re.search(r"符合的是((?:第[一二三四五六七八九十][、,]?)+)项",normal(why))
+    if match:
+        numbers="一二三四五六七八九十"
+        return {labels[numbers.index(c)] if numbers.index(c)<len(labels) else "?" for c in match[1] if c in numbers}
+
+def multiple(item,row,labels,review_model):
+    picks=item.get("picks",[])
+    why=item["reason"].strip()
+    issue=None
+    if item["complete"] is not True:issue="题面不全"
+    elif row.get("issue")=="选项不全" or not labels:issue="选项不全"
+    elif not picks:issue="多选未作答"
+    elif (item["pick"]!=0 or not isinstance(picks,list)
+          or not all(type(i)==int and 1<=i<=len(labels) for i in picks)
+          or len(set(picks))!=len(picks)):issue="选项冲突"
+    else:
+        selected=[labels[i-1] for i in sorted(picks)]
+        stated=explicit_selection(why,labels)
+        if stated and stated!=set(selected):issue="选项冲突"
+        elif not why:issue="依据不足"
+    answer="" if issue else "、".join(selected)
+    row.update(topic="阅读多选",choice=answer,rawPick=answer,review=bool(issue),issue=issue,
+               evidence="review" if issue else "inferred",picks=[] if issue else sorted(picks),
+               reference="请核对选项与原文" if issue else "模型判断 · 已按页面顺序排列")
+    if review_model:row["modelChoice"]=answer
+
+def compact_option(text):
+    t=re.sub(r"\s+","",normal(text))
+    if re.fullmatch("[アイウ]のみ",t):return "仅"+t[0]
+    if "わかる" in t or "わからない" in t:
+        for yes,no in (("ア","イ"),("イ","ア")):
+            if yes+"だけでわかる" in t and no+"だけではわからない" in t:return "仅"+yes+"充分"
+        if "両方でわかる" in t and "片方だけではわからない" in t:return "需两者合用"
+        if "アだけでも" in t and "イだけでもわかる" in t:return "任一均充分"
+        if "両方があってもわからない" in t:return "合用仍不充分"
+    return text if len(text)<=12 else ""
+
 def process(data,review_model=False):
     rows=[]
     ids=set()
     need(isinstance(data.get("items"),list) and len(data["items"])<=24)
     for item in data["items"]:
-        key=item["id"].strip()
+        key=question_id(item)
         need(0<len(key)<=16 and key not in ids)
         ids.add(key)
-        if item["kind"]=="blank":
-            rows.append(blank(item,review_model))
+        mode=item["kind"]
+        metadata=dict(id=key,rawID=item["id"].strip(),answerKind=mode)
+        if item.get("question","").strip():metadata["question"]=item["question"].strip()[:450]
+        if mode in ("blank","fraction"):
+            row=blank(item,review_model)
+            row.update(metadata)
+            rows.append(row)
             continue
         opts=[o.strip() for o in item["options"]]
         pick=item["pick"]
-        mode=item["kind"]
+        labels=[normal(s) for s in item.get("labels",[])]
+        valid_labels=(len(labels)==len(opts) and len(set(labels))==len(labels)
+                      and all(re.fullmatch(r"[A-Za-z0-9ぁ-んァ-ヶ]{1,3}",s) for s in labels))
         formula=item["formula"].strip()
         unit=normal(item["unit"]).replace(" ","")
         why=item["reason"].strip()
@@ -408,11 +514,18 @@ def process(data,review_model=False):
         issue="依据不足"
         proof=""
         if not (item["complete"] is True and 2<=len(opts)<=16 and all(opts)
+                and (mode not in ("text","word","multi") or not labels or valid_labels)
                 and len(set(map(option_key,opts)))==len(opts) and max(map(len,opts))<=180):
             idx=0
             original=0
             issue="选项不全"
             note="题目或选项不完整，请调整窗口后重截"
+        elif mode!="multi" and item.get("picks"):
+            idx=original=0
+            issue="选项冲突"
+            note="单选题同时返回了多选位置，请核对题型"
+        elif mode=="multi":
+            pass  # Validated as a set below, including the one-answer case.
         elif mode in READING:
             if len(opts)!=(4 if mode=="main" else 3) or not why:
                 idx=original=0
@@ -496,7 +609,17 @@ def process(data,review_model=False):
         if mode=="eq" and formula:rows[-1]["stem"]=formula.replace("x","□").replace("*","×")
         rows[-1].update(evidence=evidence if idx else "review",issue=None if idx else issue,
                         rawPick=(chr(64+original) if mode in READING or mode=="combo" else chr(0x245f+original)+" "+opts[original-1]) if original else "")
-        if review_model:
+        row=rows[-1]
+        row.update(metadata)
+        if valid_labels and mode in ("text","word","multi"):
+            row.update(labels=labels,cue="  ·  ".join(f"{k} {v}" for k,v in zip(labels,opts)))
+            if idx:
+                answer=(labels[idx-1]+" "+compact_option(opts[idx-1])).strip()
+                row.update(choice=answer,rawPick=answer)
+        if mode=="multi":
+            if source:row["stem"]=first_sentence(source)
+            multiple(item,row,labels if valid_labels else [],review_model)
+        elif review_model:
             # Keep the independent model pick even when the local solver corrects it.
-            rows[-1]["modelChoice"]=rows[-1]["rawPick"]
+            row["modelChoice"]=row["rawPick"]
     return rows

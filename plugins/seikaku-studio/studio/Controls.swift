@@ -18,14 +18,12 @@ struct CaptureClock:View {
                     dial
                     if model.canRetry {
                         Button {model.retryAnalysis()} label:{
-                            HStack(spacing:3) {Image(systemName:"arrow.clockwise");Text("重试")}
+                            HStack(spacing:3) {Image(systemName:"arrow.clockwise");Text(model.retryTitle)}
                                 .foregroundStyle(Color.orange).padding(.horizontal,6).frame(height:23)
                                 .background(Color.orange.opacity(0.15),in:Capsule())
                         }.buttonStyle(.plain)
-                            .help(model.prefersSolOnRetry
-                                  ? "停止本次等待，优先用 Sol 重试同一道 GAB 题。会额外使用 Codex 额度。"
-                                  : "停止本次等待，用同一张截图重新请求。会额外使用 Codex 额度。")
-                            .accessibilityLabel("用原截图重试")
+                            .help("停止本次等待，用原截图进行\(model.retryTitle)（低推理），额外使用 Codex 额度。下一题恢复原设置。")
+                            .accessibilityLabel(model.retryTitle)
                     }
                     Button {model.cancelAnalysis()} label:{
                         HStack(spacing:3) {Image(systemName:"xmark.circle");Text("取消")}
@@ -34,6 +32,12 @@ struct CaptureClock:View {
                         .accessibilityLabel("取消本题分析")
                 }.fixedSize()
             }.fixedSize()
+        } else if model.review.working {
+            TimelineView(.periodic(from:.now,by:0.25)) { _ in
+                Text(CaptureWatch.display(model.review.elapsed))
+                    .font(.system(size:12,weight:.semibold,design:.monospaced))
+                    .fixedSize().help("Astra 独立验算用时")
+            }
         } else {dial}
     }
 }
@@ -199,7 +203,7 @@ struct VerificationCard:View {
                         Text(Int(line.id)==nil ? line.id:"第 \(line.id) 题").fontWeight(.medium)
                         Spacer()
                         Text(line.verdict).fontWeight(.medium)
-                            .foregroundStyle(line.verdict=="一致" ? Color.teal:Color.orange)
+                            .foregroundStyle(line.agrees ? Color.teal:Color.orange)
                     }
                     HStack(alignment:.top,spacing:18) {
                         VStack(alignment:.leading,spacing:3) {
@@ -217,10 +221,10 @@ struct VerificationCard:View {
                             Text("模型原始建议  \(raw.summary)   ·   已按\(model.intensity.title)强度显示")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
-                        if row.modelChoice != nil && row.modelChoice != row.choice {
+                        if line.localConflict {
                             Text("本地核对  "+row.summary).foregroundStyle(.orange)
                         }
-                        if line.verdict != "一致" {Text(row.cue).font(.callout)}
+                        if !line.agrees {Text(row.cue).font(.callout)}
                         if !row.reason.isEmpty {Text(row.reason).fixedSize(horizontal:false,vertical:true)}
                         if let note=row.reference {Text(note).foregroundStyle(.secondary).font(.callout)}
                     }

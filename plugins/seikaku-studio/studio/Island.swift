@@ -79,6 +79,10 @@ struct Island:View {
             if rows.isEmpty {width=model.analyzing ? 418:404}
             else if rows.count==1 {width=440}
         }
+        if model.isAbility,let result=model.review.result {
+            let total=ReviewLine.compare(model.presented,result).count
+            return NSSize(width:456,height:49+CGFloat(min(2,total))*63+(total>2 ? 18:0))
+        }
         if !rows.isEmpty {
             let n=columns(rows.count,wide:wide(rows,ability:model.isAbility))
             height+=7+CGFloat(min(2,(rows.count+n-1)/n))*32
@@ -86,6 +90,30 @@ struct Island:View {
             if rows.contains(where:{!$0.least.isEmpty}) || rows.count>2*n {height+=20}
         }
         return NSSize(width:width,height:height)
+    }
+    private var showsVerification:Bool {
+        model.isAbility && (model.review.working || (model.hasAnswer && model.preview != nil))
+    }
+    private var panelStatus:String {
+        if model.isAbility {
+            if model.review.working {return "Astra 验算中"}
+            if model.review.error != nil {return model.review.error=="已取消验算" ? "验算已取消":"验算失败"}
+            if model.review.result != nil {return "验算完成"}
+            if model.hasAnswer,let reply=model.reply {return reply.answerSource}
+        }
+        return model.status
+    }
+    @ViewBuilder private var verifyButton:some View {
+        let running=model.review.working
+        let tint:Color=running ? .white:Color(red:0.84,green:0.74,blue:1)
+        Button {
+            if running {model.endReview()} else {model.verify()}
+        } label:{
+            Text(running ? "取消验算":"Astra 验算").fontWeight(.semibold)
+                .foregroundStyle(tint).padding(.horizontal,8).frame(height:24)
+                .background(tint.opacity(0.15),in:Capsule())
+        }.fixedSize().disabled(!running && !model.canVerify)
+            .help(running ? "取消验算并保留首答":"用原题图独立验算一次，高推理会额外使用 Codex 额度")
     }
     @ViewBuilder private var indicator:some View {
         if failed {
@@ -102,21 +130,22 @@ struct Island:View {
     private var header:some View {
         HStack(spacing:7) {
             indicator.frame(width:14)
-            Text(model.reply?.topic?.components(separatedBy:" · ").first ?? model.name)
+            Text(showsVerification ? model.name:(model.reply?.topic?.components(separatedBy:" · ").first ?? model.name))
                 .fontWeight(.semibold).lineLimit(1).layoutPriority(1)
-            Text(model.copyHint ?? model.status).foregroundStyle(failed ? .orange:.white.opacity(0.74))
-                .lineLimit(1).minimumScaleFactor(0.75).help(model.status)
+            Text(model.copyHint ?? panelStatus).foregroundStyle(failed ? .orange:.white.opacity(0.74))
+                .lineLimit(1).minimumScaleFactor(0.75).help(model.review.error ?? model.status)
             Spacer(minLength:0)
             CaptureClock(model:model).layoutPriority(2)
-            if !model.analyzing {
+            if showsVerification {verifyButton}
+            if !model.analyzing && !model.review.working {
                 Button {model.readOnce()} label:{
                     HStack(spacing:4){
                         Image(systemName:"camera.fill")
                         Text("截图")
-                        if model.keyBound {Text(model.shortcut.rawValue).opacity(0.8)}
+                        if model.keyBound && !showsVerification {Text(model.shortcut.rawValue).opacity(0.8)}
                     }.foregroundStyle(color).padding(.horizontal,8).frame(height:24)
                         .background(color.opacity(0.14),in:Capsule())
-                }.disabled(!model.canCapture).help("截取所选窗口当前画面").accessibilityLabel("截图")
+                }.fixedSize().disabled(!model.canCapture).help("截取所选窗口当前画面").accessibilityLabel("截图")
             }
             if model.hasAnswer && model.panel[model.exercise] != .always {
                 Button {model.holdResults.toggle()} label:{
@@ -132,6 +161,41 @@ struct Island:View {
             }.help("展开详情、验算或完成练习").accessibilityLabel("展开")
         }.font(.system(size:12)).buttonStyle(.plain).frame(height:24)
     }
+    @ViewBuilder private func comparison(_ result:Reply)->some View {
+        let lines=ReviewLine.compare(model.presented,result)
+        let sorted=lines.filter{!$0.agrees}+lines.filter{$0.agrees}
+        ScrollView(.vertical) {
+            VStack(spacing:4) {
+                ForEach(sorted) { line in
+                    Button {model.compact?(false)} label:{
+                        VStack(spacing:3) {
+                            HStack {
+                                Text(line.id).monospacedDigit()
+                                Text(line.original?.sourceTitle ?? "首答").foregroundStyle(.secondary)
+                                Text(line.original?.summary ?? "未识别").bold()
+                                Spacer(minLength:2)
+                                Text(line.verdict).font(.caption).foregroundStyle(line.agrees ? color:.orange)
+                            }
+                            HStack {
+                                Text("Astra").fontWeight(.semibold)
+                                Text(line.answer).font(.system(size:18,weight:.bold,design:.rounded))
+                                if line.result?.weak==true {Text("推").font(.caption)}
+                                Spacer(minLength:2)
+                                Text(String(format:"%.1f 秒",result.seconds)).font(.caption)
+                            }.foregroundStyle(Color(red:0.84,green:0.74,blue:1))
+                        }.lineLimit(1).minimumScaleFactor(0.65).padding(.horizontal,10)
+                            .frame(height:59).background(.white.opacity(0.10),in:RoundedRectangle(cornerRadius:8))
+                    }.buttonStyle(.plain).help(line.result?.reason ?? line.verdict)
+                    .contextMenu {
+                        if let r=line.original,r.offersCopy {
+                            Button("将题干复制到剪切板"){model.copyStem(r)}
+                        }
+                    }
+                }
+            }
+        }.frame(height:CGFloat(min(2,lines.count))*63)
+        if lines.count>2 {Text("滚动查看更多").font(.caption2).frame(height:11)}
+    }
     @ViewBuilder private func results(_ rows:[Row])->some View {
         let columns=Self.columns(rows.count,wide:Self.wide(rows,ability:model.isAbility))
         let single=rows.count==1 && model.isAbility
@@ -145,6 +209,9 @@ struct Island:View {
                         HStack(spacing:7) {
                             Text(r.topic != nil && Int(r.id) != nil ? "第 \(r.id) 题":r.id)
                                 .font(.system(size:single ? 13:11,weight:.medium,design:.monospaced)).foregroundStyle(.white.opacity(0.7))
+                            if model.reply?.answerSource=="多模型",let title=r.sourceTitle {
+                                Text(title).font(.caption2).foregroundStyle(.secondary)
+                            }
                             Text(r.least.isEmpty ? r.summary:"\(r.choice) / \(r.least)")
                                 .font(.system(size:single ? 21:15,weight:.bold,design:.rounded))
                                 .foregroundStyle(shade)
@@ -190,7 +257,9 @@ struct Island:View {
                 }
                 VStack(spacing:7) {
                     header
-                    if h>42,let rows=model.presented?.items,!rows.isEmpty {
+                    if h>42,model.isAbility,let result=model.review.result {
+                        comparison(result)
+                    } else if h>42,let rows=model.presented?.items,!rows.isEmpty {
                         Group { results(rows) }
                             .opacity(min(1,max(0,(h-42)/30)))
                     }

@@ -49,14 +49,17 @@ https://github.com/Swagg1e/seikaku_ability_studio_release.git
 启动 Ability Studio，我要练习能力题，模型选自动。
 ```
 
-![图表题，按步骤核对。三月销量从二月的 100 件增至 120 件，增长率为 20%。](docs/assets/home/04-chart.png)
+- **已有答案或显示「算式核对」**　点顶栏的「Astra 验算」，直接对照两次结果。分数题分开显示分子和分母，多选题列出全部应选项。
+- **还在等答案**　自动模式下，普通读图等待满 10 秒可点「Astra 重试」。重试沿用原图，下一题恢复原设置。[查看重试和验算的区别](docs/使用手册.md#结果复核)
+
+![在顶栏点「Astra 验算」。12 个球中有 8 个红球，首答和验算都显示分子 2、分母 3。](docs/assets/home/05-verify.png)
 
 <details>
 <summary>更多示例与离线练习</summary>
 
 ![按 ⌥S 查看这一题，翻页后再按一次快捷键。](docs/assets/home/02-capture.png)
 
-![对照两次计算结果。Astra 重新分析原图，保留首次答案。](docs/assets/home/05-verify.png)
+![图表题，按步骤核对。三月销量从二月的 100 件增至 120 件，增长率为 20%。](docs/assets/home/04-chart.png)
 
 ![浮窗可以贴合屏幕上沿，也可以独立显示练习结果。](docs/assets/home/06-layout.png)
 

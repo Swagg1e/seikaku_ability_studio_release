@@ -92,11 +92,18 @@ check_route("terra",retry=False)
 check_route("terra",dict(page,format="images"))
 check_route("terra",dict(page,format="main",statement="",options=list("甲乙丙丁")))
 check_route("terra",dict(page,passage=""),image="fixture")
-check_route("terra",None,image="fixture")
+check_route("astra",None,image="fixture")
+check_route("terra",None,retry=False,image="fixture")
 for name in engine.MODELS:
     check_route(name,preferred=name)
 s.catalog=[m for m in s.catalog if m["model"]!=engine.MODELS["sol"]]
-check_route("terra")
+try:check_route("sol")
+except ValueError:assert not calls
+else:raise AssertionError("GAB retry silently changed")
+s.catalog=[m for m in s.catalog if m["model"]!=engine.BASELINE]
+try:check_route("astra",None,image="fixture")
+except ValueError:assert not calls
+else:raise AssertionError("Astra retry silently changed")
 try:check_route("sol",preferred="sol")
 except ValueError:assert not calls
 else:raise AssertionError("fixed Sol silently changed")

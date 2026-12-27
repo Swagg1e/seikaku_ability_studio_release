@@ -132,6 +132,11 @@ private func example(_ shift:Int,_ selected:Bool=false) -> CGImage {
         let payload=try JSONSerialization.jsonObject(with:JSONEncoder().encode(pipe.tasks[0])) as! [String:Any]
         precondition(Set(payload.keys)==["ability","png","preferred"] && pipe.tasks[0].tiles==0)
         var trial=pipe.tasks[0]
+        var imageRetry=trial
+        imageRetry.retry=true
+        let encoded=try JSONSerialization.jsonObject(with:JSONEncoder().encode(imageRetry)) as! [String:Any]
+        precondition(Set(encoded.keys)==["ability","png","preferred","retry"] && encoded["retry"] as? Bool==true)
+        precondition(a.retryTitle=="Astra 重试")
         trial.reading=ReadingInput(format:"gab",number:"1",passage:"本文",statement:"設問",options:["A","B","C"])
         func hasRetry(_ q:Prompt) throws ->Bool {
             let body=try JSONSerialization.jsonObject(with:JSONEncoder().encode(q)) as! [String:Any]
