@@ -91,7 +91,8 @@ extension Studio:NSMenuDelegate {
         if model.active {add(model.status,model.busy ? "hourglass":"checkmark.circle",nil)}
         menu.addItem(.separator())
         for tab in Exercise.allCases {
-            let title=tab.title+(model.paused(tab) ? " · 已暂停":"")
+            let hint=tab==model.exercise || model.collecting ? "":"    "+switchHint
+            let title=tab.title+(model.paused(tab) ? " · 已暂停":"")+hint
             let mode=add(title,tab == .ability ? "function":"person.crop.circle",#selector(changeExercise(_:)),enabled:model.canSwitch)
             mode.representedObject=tab == .ability
             mode.state=model.exercise==tab ? .on:.off
@@ -129,25 +130,27 @@ extension Studio:NSMenuDelegate {
         let picker=add("模型 · "+model.selectedModel.title,"cpu",nil)
         picker.submenu=models
         picker.isEnabled = model.canSwitch
-        func choices(_ title:String,_ symbol:String,_ labels:[String],_ current:Int,_ action:Selector) {
+        func choices<T:Equatable>(_ title:String,_ symbol:String,_ values:[T],_ current:T?,
+                                  _ action:Selector,enabled:Bool=true,label:(T)->String) {
             let options=NSMenu()
             options.autoenablesItems=false
-            for (i,label) in labels.enumerated() {
-                let option=options.addItem(withTitle:label,action:action,keyEquivalent:"")
-                option.tag=i;option.target=self
-                option.state=i==current ? .on:.off
+            for value in values {
+                let option=options.addItem(withTitle:label(value),action:action,keyEquivalent:"")
+                option.representedObject=value;option.target=self
+                option.state=value==current ? .on:.off
+                option.isEnabled=enabled
             }
             let entry=add(title,symbol,nil)
             entry.submenu=options
-            entry.isEnabled = !model.showingSettings && !model.picking && !model.showingPreferences
+            entry.isEnabled = enabled && !model.showingSettings && !model.picking && !model.showingPreferences
         }
-        choices("显示模式 · "+model.panel.mode.title,"rectangle.topthird.inset.filled",
-                PanelMode.allCases.map(\.title),PanelMode.allCases.firstIndex(of:model.panel.mode)!,#selector(modeFromMenu(_:)))
-        choices("显示位置","display",PanelMonitor.allCases.map(\.title),
-                PanelMonitor.allCases.firstIndex(of:model.panel.monitor)!,#selector(monitorFromMenu(_:)))
+        let screens=model.screenOptions
+        choices("显示屏幕","display",screens,screens.first{$0.id==model.panelScreen},#selector(monitorFromMenu(_:)),label:\.title)
+        choices("显示位置","arrow.up.arrow.down",PanelEdge.allCases,model.panelEdge,#selector(edgeFromMenu(_:)),label:\.title)
+        choices("显示模式 · "+model.effectiveMode.title,"rectangle.inset.filled",
+                PanelMode.allCases,model.effectiveMode,#selector(modeFromMenu(_:)),enabled:model.panelEdge == .top,label:\.title)
         let dwell=model.panel[model.exercise]
-        choices("结果停留时间 · "+dwell.title,"timer",Dwell.allCases.map(\.title),
-                Dwell.allCases.firstIndex(of:dwell)!,#selector(dwellFromMenu(_:)))
+        choices("结果停留时间 · "+dwell.title,"timer",Dwell.allCases,dwell,#selector(dwellFromMenu(_:)),label:\.title)
         add("动画效果","sparkles",#selector(motionFromMenu)).state=model.panel.animations ? .on:.off
         if model.active && dwell != .always {
             add("保持展开","lock",#selector(holdFromMenu)).state=model.holdResults ? .on:.off
@@ -161,10 +164,18 @@ extension Studio:NSMenuDelegate {
             .toolTip="完成两种练习后可检查或重新设置权限。"
         add("退出 Seikaku Studio","power",#selector(quitFromMenu))
     }
-    @objc func modeFromMenu(_ item:NSMenuItem) {model.panel.mode=PanelMode.allCases[item.tag]}
-    @objc func monitorFromMenu(_ item:NSMenuItem) {model.panel.monitor=PanelMonitor.allCases[item.tag]}
+    @objc func modeFromMenu(_ item:NSMenuItem) {
+        if let mode=item.representedObject as? PanelMode {model.effectiveMode=mode}
+    }
+    @objc func monitorFromMenu(_ item:NSMenuItem) {
+        if let selection=item.representedObject as? ScreenOption {model.panelScreen=selection.id}
+    }
+    @objc func edgeFromMenu(_ item:NSMenuItem) {
+        if let edge=item.representedObject as? PanelEdge {model.panelEdge=edge}
+    }
     @objc func dwellFromMenu(_ item:NSMenuItem) {
-        model.panel[model.exercise]=Dwell.allCases[item.tag]
+        guard let dwell=item.representedObject as? Dwell else {return}
+        model.panel[model.exercise]=dwell
         model.holdResults=false
     }
     @objc func motionFromMenu() {model.panel.animations.toggle()}

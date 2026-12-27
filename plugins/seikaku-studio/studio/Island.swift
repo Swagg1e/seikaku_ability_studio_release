@@ -2,6 +2,7 @@ import SwiftUI
 
 @MainActor final class IslandSurface:ObservableObject {
     @Published var attached=false
+    @Published var edge=PanelEdge.top
 }
 
 private struct IslandOutline:Shape {
@@ -45,9 +46,10 @@ struct ActivityGlow<S:Shape>:View {
 struct Shutter:ViewModifier {
     let count:Int
     let moving:Bool
+    var anchor:UnitPoint = .top
     func body(content:Content)->some View {
         content.keyframeAnimator(initialValue:0.0,trigger:count){view,flash in
-            view.scaleEffect(1-0.032*flash,anchor:.top)
+            view.scaleEffect(1-0.032*flash,anchor:anchor)
                 .brightness(0.24*flash)
         } keyframes:{ _ in
             CubicKeyframe(moving ? 1.0:0.0,duration:0.055)
@@ -310,7 +312,7 @@ struct Island:View {
                     shape.stroke(failed ? .orange:.white.opacity(0.15),lineWidth:failed ? 2:1)
                 }
             }.clipShape(shape)
-            .modifier(Shutter(count:model.captured,moving:moving))
+            .modifier(Shutter(count:model.captured,moving:moving,anchor:surface.edge == .bottom ? .bottom:.top))
             .keyframeAnimator(initialValue:0.0,trigger:failed){view,x in view.offset(x:x)} keyframes:{ _ in
                 LinearKeyframe(moving && failed ? -3.0:0.0,duration:0.055)
                 LinearKeyframe(moving && failed ? 3.0:0.0,duration:0.07)

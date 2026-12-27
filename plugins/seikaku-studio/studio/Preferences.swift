@@ -7,20 +7,27 @@ struct PreferencesSheet:View {
     var body:some View {
         VStack(alignment:.leading,spacing:15) {
             Picker("偏好设置",selection:$model.recordTab) {
-                Text("顶栏设置").tag(false)
+                Text("浮窗设置").tag(false)
                 Text("练习记录").tag(true)
             }.labelsHidden().pickerStyle(.segmented)
             if model.recordTab {
                 RecordSettings(model:model)
             } else {
             VStack(alignment:.leading,spacing:12) {
-                Picker("显示模式",selection:$model.panel.mode) {
-                    ForEach(PanelMode.allCases,id:\.self){item in Text(item.title).tag(item)}
-                }.pickerStyle(.segmented)
-                Picker("显示位置",selection:$model.panel.monitor) {
-                    ForEach(PanelMonitor.allCases,id:\.self){item in Text(item.title).tag(item)}
+                Picker("显示屏幕",selection:$model.panelScreen) {
+                    ForEach(model.screenOptions){item in Text(item.title).tag(item.id)}
                 }
-                Text("自动适配会在带刘海的屏幕上贴合刘海，其他屏幕使用独立浮窗。跟随练习窗口只检查其位置，不会截图。")
+                Picker("显示位置",selection:$model.panelEdge) {
+                    ForEach(PanelEdge.allCases,id:\.self){item in Text(item.title).tag(item)}
+                }.pickerStyle(.segmented)
+                Picker("显示模式",selection:$model.effectiveMode) {
+                    ForEach(PanelMode.allCases,id:\.self){item in Text(item.title).tag(item)}
+                }.pickerStyle(.segmented).disabled(model.panelEdge == .bottom)
+                Text(model.panelEdge == .bottom
+                     ? "底部居中仅支持独立浮窗。切回顶部后恢复原显示模式。"
+                     : "自动适配会在带刘海的屏幕上贴合刘海，其他屏幕使用独立浮窗。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                Text("底部位置和指定外接屏仅本次运行有效。切换显示屏幕不会改变截图目标。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }.padding(16).background(.background,in:RoundedRectangle(cornerRadius:12))
             VStack(alignment:.leading,spacing:11) {
@@ -33,7 +40,7 @@ struct PreferencesSheet:View {
                         ForEach(Dwell.allCases,id:\.self){d in Text(d.title).tag(d)}
                     }
                 }
-                Text("悬停暂停计时，收起后移到顶栏可再次查看。锁形按钮保持本轮结果展开，图钉仅控制置顶。")
+                Text("悬停暂停计时，收起后移到浮窗可再次查看。锁形按钮保持本轮结果展开，图钉仅控制置顶。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 Divider()
                 Toggle("动画效果",isOn:$model.panel.animations).toggleStyle(.switch)
@@ -41,7 +48,7 @@ struct PreferencesSheet:View {
             }.padding(16).background(.background,in:RoundedRectangle(cornerRadius:12))
             }
             HStack {
-                if !model.recordTab {Button("恢复默认"){model.panel=PanelPreferences();model.holdResults=false}}
+                if !model.recordTab {Button("恢复默认"){model.restorePanelDefaults()}}
                 Spacer()
                 Button("完成"){model.showingPreferences=false}.keyboardShortcut(.defaultAction)
             }

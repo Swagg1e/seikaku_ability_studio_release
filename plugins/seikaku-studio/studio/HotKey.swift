@@ -9,6 +9,21 @@ enum Shortcut:String,CaseIterable,Identifiable {
     }
 }
 
+// Match physical keys. Option with Shift can produce a different character in the current input method.
+enum SwitchKey:String,CaseIterable {
+    case minus="⌥⇧−", plus="⌥⇧+"
+    var keyCode:UInt32 {
+        let jis=Int(KBGetLayoutType(Int16(LMGetKbdType())))==kKeyboardJIS
+        return code(jis:jis)
+    }
+    func code(jis:Bool)->UInt32 {
+        switch self {
+        case .minus:return UInt32(kVK_ANSI_Minus)
+        case .plus:return UInt32(jis ? kVK_ANSI_Semicolon:kVK_ANSI_Equal)
+        }
+    }
+}
+
 // Register each combination separately. IDs must be unique across simultaneous bindings. No global key monitor or Accessibility permission.
 @MainActor final class CaptureKey {
     private var key: EventHotKeyRef?
@@ -24,6 +39,13 @@ enum Shortcut:String,CaseIterable,Identifiable {
     }
     func bindCancel(_ action:@escaping ()->Void) -> Bool {
         bind(.option,keyCode:UInt32(kVK_Escape),action)
+    }
+    func bindSwitch(_ key:SwitchKey,global:Bool,_ action:@escaping ()->Void) -> Bool {
+        if global {return bind(.shift,keyCode:key.keyCode,action)}
+        clear()
+        onPress=action
+        listenLocally(.shift,keyCode:key.keyCode)
+        return true
     }
     private func bind(_ shortcut:Shortcut,keyCode:UInt32,_ action:@escaping ()->Void) -> Bool {
         clear()
@@ -53,6 +75,10 @@ enum Shortcut:String,CaseIterable,Identifiable {
             clear()
             return false
         }
+        listenLocally(shortcut,keyCode:keyCode)
+        return true
+    }
+    private func listenLocally(_ shortcut:Shortcut,keyCode:UInt32) {
         // Input routed straight to the app (e.g. app-scoped keyboard commands)
         // can arrive as ordinary keyDown rather than a system HotKey event.
         let flags:NSEvent.ModifierFlags = shortcut == .shift ? [.shift,.option]:
@@ -64,7 +90,6 @@ enum Shortcut:String,CaseIterable,Identifiable {
             if !event.isARepeat {self?.onPress?()}
             return nil
         }
-        return true
     }
     func clear() {
         if let local {NSEvent.removeMonitor(local);self.local=nil}

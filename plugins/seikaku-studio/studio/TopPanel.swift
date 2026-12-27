@@ -69,18 +69,13 @@ final class TopPanel:NSPanel {
         stopTasks()
         running=true;fallback=screen;previous=nil;anchor=nil
         folded=false;hovering=false
-        updateAnchor()
-        guard let anchor else {return}
-        let seed=anchor.attached ? NSSize(width:anchor.lip,height:5):NSSize(width:360,height:30)
-        setFrame(rect(seed),display:false)
-        alphaValue=1
-        orderFrontRegardless()
+        model.refreshDisplays(DisplayInfo.connected())
         sync()
         monitor=Task { [weak self] in
             while !Task.isCancelled {
                 do {try await Task.sleep(nanoseconds:900_000_000)} catch {return}
                 guard let self,self.running else {return}
-                if self.model.panel.monitor == .source && NSScreen.screens.count>1 {self.updateAnchor()}
+                if self.model.panelScreen == .standard(.source) && NSScreen.screens.count>1 {self.updateAnchor()}
             }
         }
     }
@@ -97,23 +92,37 @@ final class TopPanel:NSPanel {
         let end=NSSize(width:anchor.attached ? anchor.lip:340,height:anchor.attached ? 4:24)
         move(to:rect(end),seconds:0.26,closing:true)
     }
-    func updateAnchor() {
-        guard running,let screen=PanelAnchor.resolve(model.panel.monitor,target:model.target,fallback:fallback) else {return}
-        let next=PanelAnchor.forScreen(screen,mode:model.panel.mode)
+    private func updateAnchor() {
+        guard let screen=PanelAnchor.resolve(model.panel.monitor,target:model.target,fallback:fallback,
+                                             external:model.externalDisplay) else {
+            animation?.cancel();animation=nil
+            dismissal?.cancel();dismissal=nil
+            anchor=nil;previous=nil;hovering=false
+            orderOut(nil)
+            return
+        }
+        let next=PanelAnchor.forScreen(screen,mode:model.effectiveMode,edge:model.panelEdge)
         guard anchor != next else {return}
         let first=anchor==nil
         anchor=next
         surface.attached=next.attached
+        surface.edge=next.edge
         hasShadow = !next.attached
-        if !first {
-            hovering=false;folded=false
-            schedule()
+        if first {
+            let seed=next.attached ? NSSize(width:next.lip,height:5):NSSize(width:360,height:30)
+            setFrame(next.rect(seed),display:false)
+            alphaValue=1
+            orderFrontRegardless()
+        } else {
+            // Relocating a panel must not restart its dwell timer or reveal a folded result.
+            if hovering {setHover(false)}
             resize(seconds:0)
         }
     }
     func sync() {
         guard running else {return}
         updateAnchor()
+        guard anchor != nil else {return}
         let state=event
         let start=previous==nil
         if previous != state {
@@ -153,8 +162,7 @@ final class TopPanel:NSPanel {
         }
     }
     private func rect(_ size:NSSize)->NSRect {
-        guard let anchor else {return .zero}
-        return NSRect(x:(anchor.center-size.width/2).rounded(),y:anchor.top.rounded(.up)-size.height,width:size.width,height:size.height)
+        anchor?.rect(size) ?? .zero
     }
     private func resize(seconds:Double) {
         guard let anchor else {return}
@@ -165,7 +173,7 @@ final class TopPanel:NSPanel {
         if target==frame && animation==nil {return}
         move(to:target,seconds:seconds)
     }
-    // Animate only the small panel bounds. The top edge never moves, and no
+    // Animate only the small panel bounds. The selected edge never moves, and no
     // transparent window is left covering the page at the end of the transition.
     private func move(to toFrame:NSRect,seconds:Double,closing:Bool=false) {
         animation?.cancel();animation=nil;destination=toFrame

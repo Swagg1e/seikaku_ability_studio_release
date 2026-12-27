@@ -237,7 +237,7 @@ struct Panel:View {
                 }
             }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
                 .disabled(!model.canSwitch)
-                .help("切换时保留各自的窗口和练习记录，只在当前练习响应截图快捷键。")
+                .help("按 ⌥⇧− 或 ⌥⇧+ 来回切换练习。两种练习分别保留窗口和进度。有暂存图时，请先发送或取消。")
                 .onChange(of:model.exercise){_,_ in inspect=false;preview=false;copied=false}
                 Spacer()
                 Button {model.showingSettings=true} label:{
@@ -271,7 +271,7 @@ struct Panel:View {
                 Text(model.copyHint ?? (model.ready ? model.status:"等待会话确认画像")).lineLimit(2).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if model.active {
-                    Button("返回顶栏"){model.compact?(true)}.disabled(model.picking || model.target==nil)
+                    Button("返回浮窗"){model.compact?(true)}.disabled(model.picking || model.target==nil)
                     if model.collecting {
                         Button("取消"){model.cancelCurrent()}
                     } else {CaptureClock(model:model)}
@@ -311,6 +311,9 @@ struct Panel:View {
     var observation:AnyCancellable?
     var pinObservation:AnyCancellable?
     var statusItem:NSStatusItem?
+    private let switchKeys=SwitchKey.allCases.map { ($0,CaptureKey()) }
+    private var globalSwitching:Bool?
+    private(set) var switchHint=""
     private var layoutPending=false
     private var visibilityToken=0
     var screen:NSScreen?
@@ -372,6 +375,7 @@ struct Panel:View {
     }
     private func configure(_ profile:Profile) {
         model=Practice(profile,store:configStore)
+        model.refreshDisplays(DisplayInfo.connected())
         _=setup.takeResumeMode()
         setup.prepareResume={ [weak self] in
             guard let m=self?.model,m.rememberSettings,let saved=try? m.store.read(m.exercise),
@@ -397,12 +401,14 @@ struct Panel:View {
             self?.setWindowLevels(pinned)
         }
         model.compact={ [weak self] in self?.toggle($0) }
+        updateSwitchKeys()
         observation=model.objectWillChange.sink { [weak self] _ in
             guard let self,!self.layoutPending else {return}
             self.layoutPending=true
             DispatchQueue.main.async { [weak self] in
                 guard let self else {return}
                 self.layoutPending=false
+                self.updateSwitchKeys()
                 if self.model.isAbility {ReadingScan.prewarm()}
                 self.window.title=self.model.exercise.appName
                 self.island.title=self.model.exercise.appName+" · 截图"
@@ -428,9 +434,28 @@ struct Panel:View {
         }
         #endif
     }
+    // Only reserve system shortcuts while a practice is running or paused.
+    // Changing tabs must not re-register the key that is still held down.
+    private func updateSwitchKeys() {
+        let global=model.hasSession
+        guard globalSwitching != global else {return}
+        globalSwitching=global
+        var hints=[String]()
+        for (key,binding) in switchKeys {
+            let bound=binding.bindSwitch(key,global:global) { [weak self] in self?.switchExercise() }
+            hints.append(key.rawValue+(bound ? "":"（已占用）"))
+        }
+        switchHint=hints.joined(separator:" / ")
+    }
+    private func switchExercise() {
+        guard !setup.presented,!setup.restarting,model.canSwitch,!model.collecting,
+              window.attachedSheet==nil,NSApp.modalWindow==nil,
+              model.hasSession || window.isVisible else {return}
+        model.selectExercise(model.isAbility ? .personality:.ability,resumePanel:true)
+    }
     @objc func expand() {toggle(false)}
     var canShowScreenSetup:Bool {
-        model.canSwitch && !model.active && !Exercise.allCases.contains(where:model.paused)
+        model.canSwitch && !model.hasSession
     }
     @objc func showScreenSetup() {
         expand()
@@ -441,7 +466,7 @@ struct Panel:View {
         if setup.presented {setup.refresh()}
     }
     private func restartForAccess() {
-        guard setup.presented,!model.active,!Exercise.allCases.contains(where:model.paused) else {
+        guard setup.presented,!model.hasSession else {
             setup.restartFailed()
             return
         }
@@ -494,9 +519,10 @@ struct Panel:View {
         }
     }
     func applicationDidChangeScreenParameters(_ notification:Notification) {
+        model?.refreshDisplays(DisplayInfo.connected())
         guard let island,island.running else {return}
         screen=island.screen ?? NSScreen.main
-        island.updateAnchor()
+        island.sync()
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
         if model != nil {expand()}
@@ -514,6 +540,7 @@ struct Panel:View {
     func applicationWillTerminate(_ notification:Notification) {
         island?.dismiss()
         observation=nil;pinObservation=nil
+        for (_,binding) in switchKeys {binding.clear()}
         if let statusItem {NSStatusBar.system.removeStatusItem(statusItem)}
         model?.finish()
     }

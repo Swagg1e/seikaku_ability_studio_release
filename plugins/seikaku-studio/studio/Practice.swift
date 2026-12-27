@@ -87,6 +87,37 @@ final class Practice:ObservableObject {
     @Published var panel:PanelPreferences {
         didSet {if panel != oldValue {panel.save(settings)}}
     }
+    @Published var panelEdge=PanelEdge.top
+    @Published private(set) var screenOptions=ScreenOption.options([])
+    @Published private(set) var externalDisplay:CGDirectDisplayID?
+    var panelScreen:PanelScreen {
+        get {externalDisplay.map(PanelScreen.external) ?? .standard(panel.monitor)}
+        set {
+            guard screenOptions.contains(where:{$0.id==newValue}) else {return}
+            switch newValue {
+            case .standard(let monitor):
+                externalDisplay=nil
+                panel.monitor=monitor
+            case .external(let id):externalDisplay=id
+            }
+        }
+    }
+    var effectiveMode:PanelMode {
+        get {panelEdge == .bottom ? .floating:panel.mode}
+        set {if panelEdge == .top {panel.mode=newValue}}
+    }
+    func refreshDisplays(_ displays:[DisplayInfo]) {
+        let options=ScreenOption.options(displays)
+        guard screenOptions != options else {return}
+        if !options.contains(where:{$0.id==panelScreen}) {externalDisplay=nil}
+        screenOptions=options
+    }
+    func restorePanelDefaults() {
+        panelEdge = .top
+        externalDisplay=nil
+        panel=PanelPreferences()
+        holdResults=false
+    }
     @Published var holdResults=false
     @Published private(set) var failed=false
     var hasAnswer:Bool {reply?.items.isEmpty==false}
@@ -153,6 +184,7 @@ final class Practice:ObservableObject {
         var order=[String]()
     }
     private var other=SavedPractice()
+    var hasSession:Bool {active || other.active}
     func paused(_ tab:Exercise)->Bool {tab != exercise && other.active}
     var models:[PracticeModel] {PracticeModel.allCases.filter{isAbility || $0 != .auto}}
     func selectModel(_ next:PracticeModel) {
@@ -162,7 +194,7 @@ final class Practice:ObservableObject {
         clearCurrent()
         if active {status="已切换到\(next.title)，请重新截图"}
     }
-    func selectExercise(_ next:Exercise) {
+    func selectExercise(_ next:Exercise,resumePanel:Bool=false) {
         guard canSwitch,exercise != next else {return}
         let saved=SavedPractice(totals:totals,captureMode:captureMode,watch:watch,holdResults:holdResults,failed:failed,target:target,active:active,status:status,shortcut:shortcut,
             reply:reply,history:history,captured:captured,submitted:submitted,reuse:reuse,
@@ -183,7 +215,7 @@ final class Practice:ObservableObject {
             arm()
             status=keyBound ? "已恢复练习 · 等待截图":"快捷键被占用，请点击截图"
         }
-        compact?(false)
+        compact?(resumePanel && active && target != nil)
     }
     // Both chat tools can activate the existing window. Never overwrite an in-progress portrait.
     func receive(_ profile:Profile) throws {

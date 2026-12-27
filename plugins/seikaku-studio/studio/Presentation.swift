@@ -12,6 +12,52 @@ enum PanelMonitor:String,Codable,CaseIterable {
         switch self {case .source:return "跟随练习窗口";case .builtin:return "Mac 内置屏幕";case .primary:return "主显示器"}
     }
 }
+enum PanelEdge:CaseIterable {
+    case top,bottom
+    var title:String {self == .top ? "顶部居中":"底部居中"}
+}
+
+// A connected display is a session selection, never part of the saved monitor preference.
+enum PanelScreen:Hashable {
+    case standard(PanelMonitor), external(CGDirectDisplayID)
+}
+
+struct DisplayInfo:Equatable {
+    let id:CGDirectDisplayID
+    let name:String
+    let builtin:Bool
+    let mirrored:Bool
+
+    static func number(_ screen:NSScreen)->CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+    @MainActor static func connected()->[Self] {
+        NSScreen.screens.compactMap { screen in
+            guard let id=number(screen) else {return nil}
+            return Self(id:id,name:screen.localizedName,builtin:CGDisplayIsBuiltin(id) != 0,
+                        mirrored:CGDisplayIsInMirrorSet(id) != 0)
+        }
+    }
+}
+
+struct ScreenOption:Equatable,Identifiable {
+    let id:PanelScreen
+    let title:String
+    static func options(_ displays:[DisplayInfo])->[Self] {
+        var result=PanelMonitor.allCases.map {Self(id:.standard($0),title:$0.title)}
+        let external=displays.filter{!$0.builtin && !$0.mirrored}.sorted{$0.id<$1.id}
+        var numbers=[String:Int]()
+        for screen in external {
+            let number=numbers[screen.name,default:0]+1
+            numbers[screen.name]=number
+            let duplicate=external.contains{$0.id != screen.id && $0.name==screen.name}
+            let suffix=duplicate ? " · \(number)":""
+            result.append(Self(id:.external(screen.id),title:"外接显示器（\(screen.name)\(suffix)）"))
+        }
+        return result
+    }
+}
+
 enum Dwell:Int,Codable,CaseIterable {
     case short=3,brief=5,regular=8,long=15,always=0
     var title:String { self == .always ? "始终显示":"\(rawValue) 秒" }
@@ -41,10 +87,19 @@ struct PanelPreferences:Codable,Equatable {
 // bounds are queried. They are in Quartz coordinates, relative to the primary display.
 struct PanelAnchor:Equatable {
     var center:CGFloat
-    var top:CGFloat
+    var edgeY:CGFloat
+    var edge:PanelEdge
     var attached:Bool
     var lip:CGFloat
-    static func forScreen(_ screen:NSScreen,mode:PanelMode)->Self {
+    func rect(_ size:NSSize)->NSRect {
+        let y=edgeY.rounded(.up)-(edge == .top ? size.height:0)
+        return NSRect(x:(center-size.width/2).rounded(),y:y,width:size.width,height:size.height)
+    }
+    static func bottom(frame:CGRect,visible:CGRect)->Self {
+        Self(center:frame.midX,edgeY:max(frame.minY,visible.minY)+4,edge:.bottom,attached:false,lip:0)
+    }
+    static func forScreen(_ screen:NSScreen,mode:PanelMode,edge:PanelEdge = .top)->Self {
+        if edge == .bottom {return bottom(frame:screen.frame,visible:screen.visibleFrame)}
         let left=screen.auxiliaryTopLeftArea, right=screen.auxiliaryTopRightArea
         let hasCutout=screen.safeAreaInsets.top>0 && left != nil && right != nil
         let attach=mode == .notch || (mode == .automatic && hasCutout)
@@ -53,8 +108,8 @@ struct PanelAnchor:Equatable {
         // A tiny lip touches the housing; controls always remain below the camera and menu.
         let safeTop=screen.frame.maxY-screen.safeAreaInsets.top
         return Self(center:attach ? mid:screen.visibleFrame.midX,
-                    top:attach && hasCutout ? safeTop: min(safeTop,screen.visibleFrame.maxY)-(attach ? 0:4),
-                    attached:attach,lip:min(max(110,gap-10),320))
+                    edgeY:attach && hasCutout ? safeTop: min(safeTop,screen.visibleFrame.maxY)-(attach ? 0:4),
+                    edge:.top,attached:attach,lip:min(max(110,gap-10),320))
     }
     static func sourceIndex(_ quartz:CGRect,frames:[CGRect])->Int? {
         guard let primary=frames.first,!quartz.isEmpty else {return nil}
@@ -66,13 +121,15 @@ struct PanelAnchor:Equatable {
         guard let best=overlaps.max(),best>0 else {return nil}
         return overlaps.firstIndex(of:best)
     }
-    @MainActor static func resolve(_ monitor:PanelMonitor,target:TargetWindow?,fallback:NSScreen?)->NSScreen? {
+    @MainActor static func resolve(_ monitor:PanelMonitor,target:TargetWindow?,fallback:NSScreen?,
+                                   external:CGDirectDisplayID? = nil)->NSScreen? {
         let screens=NSScreen.screens
+        if let external,let current=screens.first(where:{DisplayInfo.number($0)==external}) {return current}
         switch monitor {
         case .builtin:
             return screens.first { screen in
-                guard let num=screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {return false}
-                return CGDisplayIsBuiltin(num.uint32Value) != 0
+                guard let id=DisplayInfo.number(screen) else {return false}
+                return CGDisplayIsBuiltin(id) != 0
             } ?? screens.first
         case .primary:return screens.first
         case .source:
