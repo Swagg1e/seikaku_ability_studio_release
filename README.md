@@ -9,7 +9,6 @@
 <p align="center">
   <a href="https://github.com/Swagg1e/seikaku_ability_studio_release">GitHub 仓库</a>　·
   <a href="docs/README.md">使用手册</a>　·
-  <a href="演示/使用说明.md">演示说明</a>　·
   <a href="docs/更新记录.md">更新记录</a>
 </p>
 

@@ -19,3 +19,10 @@ captures/
 /verification/
 *.xlsx
 *.ips
+
+# Local presentations and screen recordings
+/演示/
+*.mov
+*.mp4
+*.m4v
+*.webm
