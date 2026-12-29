@@ -3,6 +3,20 @@ import SwiftUI
 @MainActor final class IslandSurface:ObservableObject {
     @Published var attached=false
     @Published var edge=PanelEdge.top
+    @Published private(set) var pages=[AnswerPage]()
+    @Published var pageIndex=0
+    @Published var registered=Set<PageKey>()
+    var turn:((PageKey)->Void)?
+    var page:AnswerPage? {pages.indices.contains(pageIndex) ? pages[pageIndex]:nil}
+    func clear() {
+        pages=[]
+        pageIndex=0
+    }
+    func load(_ model:Practice) {
+        pageIndex=0
+        pages=model.isAbility && !model.collecting
+            ? AnswerPage.pages(model.presented,review:model.review.result):[]
+    }
 }
 
 private struct IslandOutline:Shape {
@@ -74,8 +88,12 @@ struct Island:View {
         if wide {return min(count,2)}
         return (5...6).contains(count) ? 3:min(count,4)
     }
-    static func size(_ model:Practice,attached:Bool)->NSSize {
+    static func size(_ model:Practice,attached:Bool,surface:IslandSurface)->NSSize {
+        if model.waitingForWindow {return NSSize(width:attached ? 440:456,height:74)}
         if model.collecting {return NSSize(width:456,height:99)}
+        if model.isAbility,let page=surface.page {
+            return NSSize(width:456,height:49+page.height+(surface.pages.count>1 ? 23:0))
+        }
         let rows=model.reply?.items ?? []
         var width:CGFloat=456,height:CGFloat=42
         if attached {
@@ -101,7 +119,9 @@ struct Island:View {
         if model.isAbility {
             if model.review.working {return "Astra 验算中"}
             if model.review.error != nil {return model.review.error=="已取消验算" ? "验算已取消":"验算失败"}
-            if model.review.result != nil {return "验算完成"}
+            if let result=model.review.result {
+                return surface.page == nil ? "验算完成":String(format:"Astra %.1f 秒",result.seconds)
+            }
             if model.hasAnswer,let reply=model.reply {return reply.answerSource}
         }
         return model.status
@@ -130,6 +150,37 @@ struct Island:View {
                 .symbolEffect(.bounce,value:model.panel.motion ? model.captured:0)
         } else {Circle().fill(color).frame(width:7,height:7)}
     }
+    private var waitingControls:some View {
+        VStack(spacing:7) {
+            HStack(spacing:8) {
+                Image(systemName:"macwindow").foregroundStyle(color)
+                Text(Practice.waitingTitle).fontWeight(.semibold)
+                Spacer()
+                Button("手动选窗…"){model.showWindowPicker()}
+                    .disabled(!model.canSwitch).help("从列表或系统选择器中选择窗口")
+                PinButton(pinned:$model.pinned,compact:true)
+                Button {model.compact?(false)} label:{
+                    Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:23,height:22)
+                }.help("展开主窗口").accessibilityLabel("展开")
+            }.frame(height:24)
+            HStack(spacing:6) {
+                let hint=model.status != Practice.waitingTitle ? model.status :
+                    (model.focusKeyBound ? "先切到练习窗口":"⌥⇧B 已占用，请点右侧按钮")
+                Text(hint).lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundStyle(model.status==Practice.waitingTitle && model.focusKeyBound ? Color.white.opacity(0.78):.orange)
+                Spacer(minLength:0)
+                Button {model.bindFocusedWindow()} label:{
+                    HStack(spacing:5) {
+                        Image(systemName:"scope")
+                        Text(model.bindingFocus ? "正在绑定…":"绑定当前窗口").fontWeight(.semibold)
+                        if model.focusKeyBound {Text(CaptureKey.focusLabel).opacity(0.85)}
+                    }.padding(.horizontal,9).frame(height:25).foregroundStyle(color)
+                        .background(color.opacity(0.15),in:Capsule())
+                }.fixedSize().disabled(!model.canBindFocus)
+                    .help("绑定前台应用窗口，不截图").accessibilityLabel("绑定当前窗口")
+            }.frame(height:25)
+        }.font(.system(size:12)).buttonStyle(.plain)
+    }
     private var draftHeader:some View {
         HStack(spacing:9) {
             Text("暂存 \(model.draft.count)/4").fontWeight(.semibold).foregroundStyle(color)
@@ -150,18 +201,23 @@ struct Island:View {
     private var header:some View {
         HStack(spacing:showsVerification ? 5:7) {
             indicator.frame(width:14)
-            if !showsVerification && !model.canSupplement {
+            if !model.needsWindow && !showsVerification && !model.canSupplement {
                 Text(model.reply?.topic?.components(separatedBy:" · ").first ?? model.name)
                     .fontWeight(.semibold).lineLimit(1).layoutPriority(1)
             }
             Text(model.copyHint ?? panelStatus).foregroundStyle(failed ? .orange:.white.opacity(0.74))
-                .lineLimit(1).minimumScaleFactor(0.75).help(model.review.error ?? model.status)
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .help(model.review.error ?? (model.hasAnswer ? model.status:model.target?.name ?? model.status))
             Spacer(minLength:0)
-            if model.busy || model.hasAnswer || !model.isAbility {
+            if model.needsWindow {
+                Button("重新选择窗口…"){model.showWindowPicker()}
+                    .fixedSize().foregroundStyle(.orange).disabled(!model.canSwitch)
+                    .help("保留进度，重新选择练习窗口")
+            } else if model.busy || model.hasAnswer || !model.isAbility {
                 CaptureClock(model:model).layoutPriority(2)
             }
             if showsVerification {verifyButton}
-            if !model.analyzing && !model.review.working {
+            if !model.needsWindow && !model.analyzing && !model.review.working {
                 if model.isAbility {
                     if model.canSupplement {
                         Button("补图"){model.supplement()}.fixedSize().help("取回上次题图，继续加图后重新发送")
@@ -231,6 +287,66 @@ struct Island:View {
         }.frame(height:CGFloat(min(2,lines.count))*63)
         if lines.count>2 {Text("滚动查看更多").font(.caption2).frame(height:11)}
     }
+    private func answer(_ tile:AnswerTile,wrapped:Bool)->some View {
+        let r=tile.row
+        let tint:Color=tile.warning ? .orange : tile.comparison != nil ? Color(red:0.84,green:0.74,blue:1)
+            : tile.weak ? Color(red:197/255,green:232/255,blue:108/255):color
+        let detail=[r.summary,r.evidenceLabel,r.cue,r.reason,r.basis,r.reference,r.sourceModel,
+                    tile.comparison?.answer,tile.comparison?.result?.reason].compactMap{$0}.joined(separator:"\n")
+        return Button {model.compact?(false)} label:{
+            VStack(spacing:0) {
+                HStack(spacing:4) {
+                    Text(tile.number).font(.system(size:15,weight:.medium))
+                        .foregroundStyle(.white.opacity(0.7)).lineLimit(1).minimumScaleFactor(0.65)
+                    if let source=tile.source {Text(source).font(.system(size:10)).foregroundStyle(.secondary)}
+                    Text(tile.text).font(.system(size:tile.fontSize,weight:.bold,design:.rounded))
+                        .foregroundStyle(tint).lineLimit(wrapped ? 4:1).minimumScaleFactor(0.65)
+                    if tile.weak {Text("推").font(.system(size:10,weight:.semibold)).foregroundStyle(tint)}
+                    if tile.warning {Image(systemName:"exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)}
+                }
+                if let comparison=tile.comparison {
+                    Text(comparison.verdict).font(.system(size:10)).foregroundStyle(tint)
+                }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(detail)
+        .accessibilityLabel("第 \(tile.id) 题，\(tile.text)")
+        .accessibilityValue(tile.comparison?.verdict ?? r.evidenceLabel)
+        .contextMenu {
+            if r.offersCopy {Button("将题干复制到剪切板"){model.copyStem(r)}}
+        }
+    }
+    private func flip(_ direction:PageKey)->some View {
+        let previous=direction == .previous
+        let title=previous ? "上一页":"下一页"
+        return Button {surface.turn?(direction)} label:{
+            HStack(spacing:4) {
+                if previous {Image(systemName:"chevron.left")}
+                Text(surface.registered.contains(direction) ? direction.label:title)
+                if !previous {Image(systemName:"chevron.right")}
+            }.frame(width:66,height:16).contentShape(Rectangle())
+        }.disabled(!surface.pages.indices.contains(surface.pageIndex+direction.offset))
+            .accessibilityLabel(title)
+    }
+    @ViewBuilder private func compactAnswers(_ page:AnswerPage)->some View {
+        VStack(spacing:0) {
+            ForEach(page.lines.indices,id:\.self){i in
+                let line=page.lines[i]
+                HStack(spacing:0) {
+                    ForEach(line.tiles) {tile in
+                        answer(tile,wrapped:line.height>36)
+                            .frame(width:min(tile.width,AnswerPage.usable))
+                    }
+                }.frame(height:line.height)
+            }
+        }.frame(height:page.height)
+        if surface.pages.count>1 {
+            HStack(spacing:12) {
+                flip(.previous)
+                Text("\(surface.pageIndex+1) / \(surface.pages.count)").monospacedDigit()
+                flip(.next)
+            }.font(.system(size:11,weight:.medium)).buttonStyle(.plain).foregroundStyle(.white.opacity(0.82)).frame(height:16)
+        }
+    }
     @ViewBuilder private func results(_ rows:[Row])->some View {
         let columns=Self.columns(rows.count,wide:Self.wide(rows,ability:model.isAbility))
         let single=rows.count==1 && model.isAbility
@@ -281,7 +397,7 @@ struct Island:View {
     var body:some View {
         let attached=surface.attached
         let shape=IslandOutline(attached:attached)
-        let full=Self.size(model,attached:attached)
+        let full=Self.size(model,attached:attached,surface:surface)
         let moving=model.panel.motion
         GeometryReader { geo in
             let h=geo.size.height
@@ -291,9 +407,12 @@ struct Island:View {
                     Capsule().fill(.white.opacity(0.24)).frame(width:34,height:1.5).padding(.top,1)
                 }
                 VStack(spacing:7) {
-                    if model.collecting {draftHeader} else {header}
+                    if model.waitingForWindow {waitingControls}
+                    else if model.collecting {draftHeader} else {header}
                     if h>42,model.collecting {
                         DraftStrip(model:model)
+                    } else if h>42,model.isAbility,let page=surface.page {
+                        compactAnswers(page)
                     } else if h>42,model.isAbility,let result=model.review.result {
                         comparison(result)
                     } else if h>42,let rows=model.presented?.items,!rows.isEmpty {

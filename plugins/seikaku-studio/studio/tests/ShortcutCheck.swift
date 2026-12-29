@@ -12,6 +12,12 @@ import AppKit
         let minus=CaptureKey(),plus=CaptureKey()
         precondition(minus.bindSwitch(.minus,global:true,{}))
         precondition(plus.bindSwitch(.plus,global:true,{}))
+        let focus=CaptureKey()
+        precondition(focus.bindFocus({}) && !occupied.bindFocus({}))
+        focus.clear()
+        precondition(occupied.bindFocus({}))
+        occupied.clear()
+        print("PASS ⌥⇧B coexists with capture, batch, cancel and switch keys, detects conflicts and releases")
         for key in SwitchKey.allCases {
             precondition(!occupied.bindSwitch(key,global:true,{}))
             (key == .minus ? minus:plus).clear()

@@ -284,7 +284,7 @@ class Session:
             return msg["result"]
 
     def connect(self):
-        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.11.0"))
+        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.11.3"))
         self.send(dict(method="initialized"))
         acct=self.request("account/read",refreshToken=False).get("account")
         if not acct or acct["type"]!="chatgpt":

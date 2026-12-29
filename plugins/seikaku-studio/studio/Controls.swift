@@ -88,12 +88,12 @@ struct StudioWindowList:View {
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
             HStack {
-                Text("选择 Chrome 练习窗口").font(.headline)
+                Text("选择练习窗口").font(.headline)
                 Spacer()
                 Button("刷新"){refresh+=1}.disabled(!loaded)
             }
             if !loaded {ProgressView().controlSize(.small)}
-            else if windows.isEmpty {Text("没有找到可见的 Chrome 窗口").foregroundStyle(.secondary)}
+            else if windows.isEmpty {Text("没有找到可见的应用窗口").foregroundStyle(.secondary)}
             else {
                 ScrollView {
                     VStack(spacing:6) {
@@ -106,7 +106,7 @@ struct StudioWindowList:View {
                                     Image(systemName:model.target?.windowID==w.windowID ? "checkmark.circle.fill":"macwindow")
                                         .foregroundStyle(.teal)
                                     VStack(alignment:.leading,spacing:3) {
-                                        Text(w.title ?? "Chrome").lineLimit(1).truncationMode(.middle)
+                                        Text(TargetWindow.label(w)).lineLimit(1).truncationMode(.middle)
                                         Text("\(Int(w.frame.width)) × \(Int(w.frame.height))  ·  左上角 (\(Int(w.frame.minX)), \(Int(w.frame.minY)))  ·  #\(w.windowID)")
                                             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                     }
@@ -130,10 +130,9 @@ struct StudioWindowList:View {
             loaded=false;note=nil
             let catalog=try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true)
             guard !Task.isCancelled else {return}
-            windows=(catalog?.windows ?? []).filter {
-                $0.owningApplication?.bundleIdentifier=="com.google.Chrome" && $0.windowLayer==0 &&
-                $0.frame.width>280 && $0.frame.height>160 && $0.title?.isEmpty==false
-            }
+            let available=(catalog?.windows ?? []).filter(FocusedWindow.eligible)
+            // Keep the original Chrome list at the top, including its previous ordering.
+            windows=available.filter(TargetWindow.isChrome)+available.filter{!TargetWindow.isChrome($0)}
             loaded=true
         }
     }

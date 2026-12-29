@@ -122,6 +122,16 @@ final class Practice:ObservableObject {
     @Published private(set) var failed=false
     var hasAnswer:Bool {reply?.items.isEmpty==false}
     var canSwitch:Bool {!busy && !picking && !showingWindowList && !showingSettings && !showingPreferences}
+    // A lost source pauses capture, not the session or its floating controls.
+    var needsWindow:Bool {active && target == nil}
+    // Quick start has no source yet. A failed capture keeps its own recovery UI.
+    var waitingForWindow:Bool {needsWindow && !failed}
+    static let waitingTitle="等待选择窗口"
+    var canQuickStart:Bool {ready && !active && target == nil && canSwitch}
+    var canBindFocus:Bool {waitingForWindow && canSwitch && !bindingFocus}
+    @Published private(set) var focusKeyBound=false
+    @Published private(set) var bindingFocus=false
+    var canShowPanel:Bool {active && !picking && !showingSettings && !showingPreferences}
     var canCapture:Bool {canSwitch && active && target != nil}
     var canVerify:Bool {canSwitch && active && preview != nil && draft.isEmpty}
     @Published private(set) var draft=[AbilityFrame]()
@@ -191,6 +201,7 @@ final class Practice:ObservableObject {
         guard canSwitch,models.contains(next),next != selectedModel else {return}
         selectedModel=next
         choices[exercise]=next
+        guard !needsWindow else {return}
         clearCurrent()
         if active {status="已切换到\(next.title)，请重新截图"}
     }
@@ -214,13 +225,13 @@ final class Practice:ObservableObject {
         if active && target != nil {
             arm()
             status=keyBound ? "已恢复练习 · 等待截图":"快捷键被占用，请点击截图"
-        }
-        compact?(resumePanel && active && target != nil)
+        } else if waitingForWindow {armFocusKey()}
+        compact?(resumePanel && active)
     }
     // Both chat tools can activate the existing window. Never overwrite an in-progress portrait.
     func receive(_ profile:Profile) throws {
         guard profile.ready else {throw Failure(error:"启动设置无效，请重新确认")}
-        guard !busy,!picking,!showingWindowList,!showingPreferences else {throw Failure(error:"请先关闭偏好设置、完成选窗或等待分析结束")}
+        guard !busy,!bindingFocus,!picking,!showingWindowList,!showingPreferences else {throw Failure(error:"请先关闭偏好设置、完成选窗或等待分析结束")}
         let incoming:Exercise=profile.ability == true ? .ability:.personality
         if incoming == .personality {
             let changed = !hasPortrait || context.forAnalysis != profile.forAnalysis
@@ -268,7 +279,7 @@ final class Practice:ObservableObject {
     }
     var presented:Reply? {reply?.displayed(intensity)}
     private let picker=PracticePicker()
-    private let key=CaptureKey(),appendKey=CaptureKey(),cancelKey=CaptureKey()
+    private let key=CaptureKey(),appendKey=CaptureKey(),cancelKey=CaptureKey(),focusKey=CaptureKey()
     private var bridge:AnalysisPipe?
     private var generation=0
     private var cache=[String:Reply]()
@@ -330,6 +341,7 @@ final class Practice:ObservableObject {
     var setKey:((Shortcut,@escaping ()->Void)->Bool)?
     var releaseKey:(()->Void)?
     var setAbilityKeys:((Shortcut,@escaping ()->Void,@escaping ()->Void)->(Bool,Bool))?
+    var resolveFocus:(@MainActor () async throws ->TargetWindow)?
     var onFinish:(()->Void)?
     var name:String {
         if isAbility {return "能力"}
@@ -351,7 +363,51 @@ final class Practice:ObservableObject {
         intensity=profile.intensity ?? .natural
         pruneRecords()
     }
+    func quickStart() {
+        guard canQuickStart else {return}
+        generation+=1
+        active=true
+        armFocusKey()
+        compact?(true)
+    }
+    private func armFocusKey() {
+        status=Self.waitingTitle
+        focusKeyBound=focusKey.bindFocus { [weak self] in self?.bindFocusedWindow() }
+    }
+    func bindFocusedWindow() {
+        guard canBindFocus else {return}
+        let resolve:@MainActor () async throws ->TargetWindow
+        if let resolveFocus {resolve=resolveFocus}
+        else {
+            do {
+                let current=try FocusedWindow.current()
+                resolve={try await current.resolve()}
+            } catch {status=error.localizedDescription;return}
+        }
+        bindingFocus=true
+        let ticket=generation
+        job=Task { [weak self] in
+            guard !Task.isCancelled else {return}
+            let result:Result<TargetWindow,Error>
+            do {result = .success(try await resolve())}
+            catch {result = .failure(error)}
+            guard let self,self.generation==ticket else {return}
+            self.job=nil
+            self.bindingFocus=false
+            guard self.canBindFocus else {return}
+            switch result {
+            case .success(let window):self.acceptWindow(window)
+            case .failure(let error):self.status=error.localizedDescription
+            }
+        }
+    }
     private var beforePicker=""
+    // Only a user action on the panel or in the menu should open the main window.
+    func showWindowPicker() {
+        guard ready,canSwitch else {return}
+        compact?(false)
+        DispatchQueue.main.async { [weak self] in self?.chooseWindow() }
+    }
     func chooseWindow(list:Bool?=nil) {
         guard ready,canSwitch else {return}
         beforePicker=collecting ? "暂存已清空 · 等待截图":status
@@ -369,6 +425,9 @@ final class Practice:ObservableObject {
         if active && target != nil {
             arm()
             if !keyBound {status="快捷键被占用，请点击截图"}
+        } else if waitingForWindow {
+            armFocusKey()
+            if text != "已取消窗口选择" {status=text}
         }
     }
     func selectWindow() {
@@ -384,13 +443,23 @@ final class Practice:ObservableObject {
     }
     func bind(_ window:TargetWindow) {
         guard ready,!busy,!showingSettings,(!active || picking) else {return}
+        acceptWindow(window)
+    }
+    private func acceptWindow(_ window:TargetWindow) {
+        let quick=waitingForWindow
+        let returnToPanel=quick && picking
+        focusKey.clear()
+        focusKeyBound=false
         generation+=1
         showingWindowList=false;picking=false
         target=window
         if active {
             clearCurrent()
             arm()
-            status=keyBound ? "已换窗口 · 等待截图":"已换窗口，请点击截图"
+            let app=window.name.components(separatedBy:" · ").first ?? "窗口"
+            let action=quick ? "已绑定 "+app:"已换窗口"
+            status=keyBound ? action+" · 等待截图":action+"，请点击截图"
+            if returnToPanel {compact?(true)}
             return
         }
         status="已选择窗口，开始前不会截图"
@@ -445,7 +514,8 @@ final class Practice:ObservableObject {
         generation+=1
         binding+=1
         clearDraft()
-        key.clear();appendKey.clear();cancelKey.clear()
+        key.clear();appendKey.clear();cancelKey.clear();focusKey.clear()
+        focusKeyBound=false;bindingFocus=false
         appendBound=false;cancelBound=false
         if keyBound {releaseKey?()}
         keyBound=false
@@ -563,8 +633,8 @@ final class Practice:ObservableObject {
                 guard self.generation==ticket else {return}
                 self.releaseResources()
                 self.target=nil;self.busy=false;self.clearCurrent()
-                self.status="窗口不可用，请重新选择。已保留进度"
-                self.compact?(false)
+                self.failed=true
+                self.status="窗口不可用，已保留进度"
                 return
             }
             guard self.generation==ticket else {return}

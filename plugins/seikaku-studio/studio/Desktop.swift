@@ -88,7 +88,10 @@ extension Studio:NSMenuDelegate {
             add("退出 Seikaku Studio","power",#selector(quitFromMenu))
             return
         }
-        if model.active {add(model.status,model.busy ? "hourglass":"checkmark.circle",nil)}
+        if model.active {
+            let idle=model.waitingForWindow ? "macwindow":(model.needsWindow ? "exclamationmark.triangle":"checkmark.circle")
+            add(model.status,model.busy ? "hourglass":idle,nil)
+        }
         menu.addItem(.separator())
         for tab in Exercise.allCases {
             let hint=tab==model.exercise || model.collecting ? "":"    "+switchHint
@@ -101,11 +104,11 @@ extension Studio:NSMenuDelegate {
         add("显示主窗口","macwindow",#selector(expand))
         add("重新加载 Codex 配置…","arrow.clockwise",#selector(settingsFromMenu),enabled:model.canSwitch)
         if model.ready {
-            add(model.active || model.target != nil ? "重新选择窗口…":"选择练习窗口…","macwindow.badge.plus",
+            add((model.active && !model.waitingForWindow) || model.target != nil ? "重新选择窗口…":"选择练习窗口…","macwindow.badge.plus",
                 #selector(chooseFromMenu),enabled:model.canSwitch)
         }
         if model.active {
-            add("显示练习浮窗","rectangle.topthird.inset.filled",#selector(showIsland),enabled:!model.picking && !model.showingSettings && !model.showingPreferences && model.target != nil)
+            add("显示练习浮窗","rectangle.topthird.inset.filled",#selector(showIsland),enabled:model.canShowPanel)
             let hint=model.keyBound ? "    "+model.shortcut.rawValue:""
             add((model.collecting ? model.actionTitle:"截图分析")+hint,model.collecting ? "paperplane":"camera",#selector(captureFromMenu),enabled:model.canCapture)
             if model.isAbility {
@@ -114,6 +117,7 @@ extension Studio:NSMenuDelegate {
             }
             add("Astra 验算","checkmark.seal",#selector(verifyFromMenu),enabled:model.canVerify)
         } else if model.ready {
+            if model.target==nil {add("快速开始","bolt.fill",#selector(quickStartFromMenu),enabled:model.canQuickStart)}
             add("开始练习","play",#selector(startFromMenu),enabled:model.target != nil && model.canSwitch)
         } else {
             add("等待会话确认画像","person.crop.circle.badge.checkmark",nil)
@@ -204,10 +208,8 @@ extension Studio:NSMenuDelegate {
         expand()
         model.showingSettings=true
     }
-    @objc func chooseFromMenu() {
-        expand()
-        DispatchQueue.main.async { [weak self] in self?.model.chooseWindow() }
-    }
+    @objc func chooseFromMenu() {model.showWindowPicker()}
+    @objc func quickStartFromMenu() {model.quickStart()}
     @objc func startFromMenu() {model.start()}
     @objc func finishFromMenu() {
         guard model.active else {return}

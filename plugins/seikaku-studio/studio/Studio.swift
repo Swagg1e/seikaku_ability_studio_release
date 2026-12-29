@@ -54,7 +54,7 @@ struct Panel:View {
         }.frame(width:410,height:460)
     }
     var chooseButton:some View {
-        Button(model.target==nil && !model.active ? "选择窗口…":"重新选择窗口…"){
+        Button(model.target==nil && (!model.active || model.waitingForWindow) ? "选择窗口…":"重新选择窗口…"){
             model.chooseWindow()
         }.disabled(model.busy || (model.picking && !model.showingWindowList))
         .popover(isPresented:Binding(get:{model.showingWindowList},set:{value in
@@ -72,7 +72,7 @@ struct Panel:View {
                 Label(target.name,systemImage:"checkmark.circle.fill").foregroundStyle(.teal)
                     .lineLimit(2).help(target.name)
             } else {
-                Text("在 Chrome 单独打开练习页，然后选中该窗口。").foregroundStyle(.secondary)
+                Text("可手动选择窗口，或点「快速开始」后切到练习窗口按 ⌥⇧B 绑定。").foregroundStyle(.secondary)
             }
             Divider()
             HStack {
@@ -108,10 +108,14 @@ struct Panel:View {
     var details:some View {
         VStack(alignment:.leading,spacing:8) {
             HStack {
-                Label(model.target?.name ?? "请重新选择练习窗口",systemImage:"macwindow")
+                Label(model.target?.name ?? (model.waitingForWindow ? Practice.waitingTitle:"请重新选择练习窗口"),systemImage:"macwindow")
                     .lineLimit(1).font(.callout).foregroundStyle(.secondary).help(model.target?.name ?? "")
                 Spacer()
                 chooseButton
+            }
+            if model.waitingForWindow {
+                Text(model.focusKeyBound ? "返回浮窗，切到练习窗口后点「绑定当前窗口」或按 ⌥⇧B。也可以在这里手动选窗。":"返回浮窗，切到练习窗口后点「绑定当前窗口」。也可以在这里手动选窗。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
             HStack {
                 Text("本次截图 \(model.captured) 次").fontWeight(.medium)
@@ -198,7 +202,7 @@ struct Panel:View {
                         }
                     } else if model.collecting {
                         Text("可滚动或切换小问后继续加图。发送只提交已暂存的图片。").foregroundStyle(.secondary)
-                    } else if !model.busy {
+                    } else if !model.busy && !model.waitingForWindow {
                         Text(model.isAbility ? "按快捷键或点「截图」，这里会显示参考答案和判断依据。":"截图后，这里会显示题目和模拟建议。").foregroundStyle(.secondary).padding(.vertical,12)
                     }
                 }.textSelection(.enabled)
@@ -271,11 +275,11 @@ struct Panel:View {
                 Text(model.copyHint ?? (model.ready ? model.status:"等待会话确认画像")).lineLimit(2).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if model.active {
-                    Button("返回浮窗"){model.compact?(true)}.disabled(model.picking || model.target==nil)
+                    Button("返回浮窗"){model.compact?(true)}.disabled(!model.canShowPanel)
                     if model.collecting {
                         Button("取消"){model.cancelCurrent()}
-                    } else {CaptureClock(model:model)}
-                    if !model.busy {
+                    } else if !model.waitingForWindow {CaptureClock(model:model)}
+                    if !model.busy && !model.waitingForWindow {
                         if model.isAbility {Button("加图"){model.appendShot()}.disabled(!model.canAppend)}
                         Button(model.actionTitle){model.readOnce()}.disabled(!model.canCapture)
                             .modifier(Shutter(count:model.captured,moving:model.panel.motion))
@@ -283,6 +287,12 @@ struct Panel:View {
                     Button("完成"){model.finish()}.disabled(model.picking).buttonStyle(.borderedProminent).tint(accent)
                 } else {
                     if model.status.hasPrefix("本轮") && model.recordMode != .off {Button("查看记录"){model.openRecords()}}
+                    if model.ready && model.target==nil {
+                        Button {model.quickStart()} label:{Label("快速开始",systemImage:"bolt.fill")}
+                            .buttonStyle(.borderedProminent).tint(accent).controlSize(.large)
+                            .disabled(!model.canQuickStart)
+                            .help("先进入浮窗，切到练习窗口后点「绑定当前窗口」或按 ⌥⇧B。绑定时不截图。")
+                    }
                     Button("开始练习"){model.start()}.disabled(!model.ready || model.target==nil || model.picking)
                         .buttonStyle(.borderedProminent).tint(accent).controlSize(.large)
                 }
@@ -488,9 +498,10 @@ struct Panel:View {
         model.showingPreferences=true
     }
     func toggle(_ small:Bool) {
+        guard !small || model.canShowPanel else {return}
         visibilityToken+=1
         let token=visibilityToken
-        if small && model.active && model.target != nil && !model.picking && !model.showingSettings && !model.showingPreferences {
+        if small {
             if window.isMiniaturized {window.deminiaturize(nil)}
             if window.isVisible || screen==nil {screen=window.screen ?? NSScreen.main}
             if window.isVisible && model.panel.motion {
@@ -530,7 +541,7 @@ struct Panel:View {
     }
     func windowShouldClose(_ sender:NSWindow)->Bool {
         guard sender===window, statusItem?.isVisible==true else {return true}
-        if model.showingSettings || model.showingPreferences || model.picking || (model.active && model.target==nil) {return false}
+        if model.showingSettings || model.showingPreferences || model.picking {return false}
         if model.active {toggle(true)} else {window.orderOut(nil)}
         return false
     }

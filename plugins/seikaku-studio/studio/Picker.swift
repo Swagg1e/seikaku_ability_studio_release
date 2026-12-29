@@ -1,7 +1,60 @@
 import AppKit
 import ScreenCaptureKit
 
+// Resolve only on a binding gesture. Quartz provides stacking order, whereas
+// ScreenCaptureKit provides the actual single-window filter, not a focus order.
+struct FocusedWindow:Equatable {
+    let pid:pid_t
+    let id:CGWindowID
+
+    static func external(pid:pid_t,bundle:String?)->Bool {
+        pid>0 && pid != ProcessInfo.processInfo.processIdentifier &&
+            (bundle == nil || bundle != Bundle.main.bundleIdentifier)
+    }
+    static func eligible(_ window:SCWindow)->Bool {
+        guard let owner=window.owningApplication else {return false}
+        return external(pid:owner.processID,bundle:owner.bundleIdentifier) &&
+            window.isOnScreen && window.windowLayer==0 && window.frame.width>80 && window.frame.height>80
+    }
+    @MainActor private static func front() throws -> Self {
+        guard let app=NSWorkspace.shared.frontmostApplication,
+              external(pid:app.processIdentifier,bundle:app.bundleIdentifier)
+        else {throw Failure(error:"请先切到练习窗口")}
+        let list=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]]
+        // Never skip an unsuitable front window to silently select one behind it.
+        guard let first=list?.first(where:{
+            $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier &&
+            $0[kCGWindowLayer as String] as? Int == 0
+        }),let id=first[kCGWindowNumber as String] as? CGWindowID else {
+            throw Failure(error:"无法确定当前窗口，请手动选择")
+        }
+        return Self(pid:app.processIdentifier,id:id)
+    }
+    // Freeze the identity in the button/hotkey handler, before scheduling an
+    // asynchronous catalog lookup. Never substitute a newly focused window.
+    @MainActor static func current() throws ->Self {
+        guard CGPreflightScreenCaptureAccess() else {throw Failure(error:"仅用系统选窗，请点「手动选窗」")}
+        return try front()
+    }
+    @MainActor func resolve() async throws ->TargetWindow {
+        guard let catalog=try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true),
+              let window=catalog.windows.first(where:{$0.windowID==id}),
+              window.owningApplication?.processID==pid,Self.eligible(window) else {
+            throw Failure(error:"无法绑定当前窗口，请手动选择")
+        }
+        guard try Self.front()==self else {throw Failure(error:"前台窗口已变化，请重试")}
+        return try TargetWindow(SCContentFilter(desktopIndependentWindow:window),source:window)
+    }
+}
+
 struct TargetWindow {
+    static func isChrome(_ window:SCWindow)->Bool {
+        window.owningApplication?.bundleIdentifier.hasPrefix("com.google.Chrome")==true
+    }
+    static func label(_ window:SCWindow)->String {
+        let name=[window.owningApplication?.applicationName,window.title].compactMap{$0}.filter{!$0.isEmpty}
+        return name.isEmpty ? "窗口 #\(window.windowID)":name.joined(separator:" · ")
+    }
     let name:String
     let chrome:Bool
     let windowID:CGWindowID?
@@ -27,12 +80,12 @@ struct TargetWindow {
             selected=windows.first ?? source
         }
         if let window=selected {
-            guard window.owningApplication?.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            if let owner=window.owningApplication,
+               !FocusedWindow.external(pid:owner.processID,bundle:owner.bundleIdentifier) {
                 throw Failure(error:"请选择一个独立练习窗口")
             }
-            let owner=window.owningApplication
-            name=[owner?.applicationName,window.title].compactMap{$0}.filter{!$0.isEmpty}.joined(separator:" · ")
-            chrome=owner?.bundleIdentifier.hasPrefix("com.google.Chrome")==true
+            name=Self.label(window)
+            chrome=Self.isChrome(window)
         }
         self.init(name:name,chrome:chrome,windowID:selected?.windowID,initialBounds:selected?.frame){try await grab(filter)}
     }

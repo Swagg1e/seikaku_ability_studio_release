@@ -135,7 +135,7 @@ struct ScreenSetupView:View {
             }
             Text(granted ? "可以选择练习窗口了":"设置屏幕录制权限")
                 .font(.system(size:24,weight:.semibold,design:.rounded))
-            Text("授权后可以直接从列表选择 Chrome 窗口。Studio 只在你点「截图」「加图」或按对应的截图快捷键时读取选定窗口，不持续录屏，也不录音。")
+            Text("授权后可以直接从列表选择应用窗口。Studio 只在你点「截图」「加图」或按对应的截图快捷键时读取选定窗口，不持续录屏，也不录音。")
                 .fixedSize(horizontal:false,vertical:true)
             VStack(alignment:.leading,spacing:14) {
                 instruction(1,"打开系统设置","进入「隐私与安全」中的「录屏与系统录音」。")

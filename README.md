@@ -4,7 +4,7 @@
 
 <h1 align="center">Seikaku Studio &amp; Ability Studio</h1>
 
-<p align="center">macOS 15+　·　ChatGPT客户端　·　简体中文</p>
+<p align="center">macOS 15+　·　ChatGPT 客户端　·　简体中文</p>
 
 <p align="center">
   <a href="https://github.com/Swagg1e/seikaku_ability_studio_release">GitHub 仓库</a>　·
@@ -16,9 +16,11 @@
 
 在 Mac 上练习网测。性格练习和能力练习共用一个应用，可以随时切换。
 
+![当前版本](docs/assets/version.svg)　[快速开始与选窗](docs/使用手册.md#选择窗口与截图) · [多题顶栏与翻页](docs/使用手册.md#多题顶栏)
+
 ## 第一次安装
 
-打开ChatGPT客户端，点击ChatGPT图标切换为Codex模式，然后发送下面的指令。
+打开 ChatGPT 客户端，点击 ChatGPT 图标切换到 Codex 模式，发送下面的指令。
 
 ```text
 请帮我把 Seikaku Studio 发布版安装到这台 Mac 上。
@@ -28,9 +30,11 @@ https://github.com/Swagg1e/seikaku_ability_studio_release.git
 
 ## 开始练习
 
-1. 在ChatGPT中新建对话，说明想练习哪家企业的网测，以及要做性格测试、能力测试，还是两者都做。
-2. 在浏览器中单独打开练习页。回到 Studio，点击「选择窗口…」，在弹出的列表中选中练习窗口。
-3. 点击「开始练习」。题目一屏放得下，按 <kbd>⌥S</kbd> 截图并分析。长文、宽表或多小问可用下方的[多图截图](#多图截图)。
+1. 在 Codex 模式下新建对话，用下方指令启动性格练习或能力练习。
+2. 点「快速开始」。看到「等待选择窗口」后，切到目标窗口，按 <kbd>⌥⇧B</kbd> 或点「绑定当前窗口」。也可以点「选择窗口…」，手动选好后点「开始练习」。
+3. 绑定时不会截图。确认窗口内容后，按 <kbd>⌥S</kbd> 截图并分析。长文、宽表或多个小问可用[多图截图](#多图截图)。
+
+快速绑定需要[录屏权限](docs/安装与更新.md#窗口授权)，支持 Chrome、VMware Fusion 等应用的可共享窗口。选择 VMware Fusion 时会截取整个虚拟机窗口。仅使用系统选择器时，请点「手动选窗…」。
 
 > 按 <kbd>⌥⇧−</kbd> 或 <kbd>⌥⇧+</kbd> 都能[来回切换练习](docs/使用手册.md#切换与结束)。在[浮窗设置](docs/使用手册.md#浮窗设置)中可选屏幕和顶部或底部位置。
 >
@@ -49,6 +53,10 @@ https://github.com/Swagg1e/seikaku_ability_studio_release.git
 ```text
 启动 Ability Studio，我要练习能力题，模型选自动。
 ```
+
+### 多题结果
+
+短答案按题号横排，每行最多 5 题，每页最多 15 题。长答案会自动换行或提前分页。出现页码时，按 <kbd>⌥⇧←</kbd> 或 <kbd>⌥⇧→</kbd> 翻页，也可以点页码两侧的按钮。翻页不会重新截图或分析。
 
 ### 多图截图
 

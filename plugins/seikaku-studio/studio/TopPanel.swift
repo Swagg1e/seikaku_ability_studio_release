@@ -29,6 +29,10 @@ final class TopPanel:NSPanel {
     override func constrainFrameRect(_ frameRect:NSRect,to screen:NSScreen?)->NSRect {frameRect}
     private let model:Practice
     private let surface=IslandSurface()
+    private let pageKeys=PageKey.allCases.map{($0,CaptureKey())}
+    var pageIndex:Int {surface.pageIndex}
+    var pageCount:Int {surface.pages.count}
+    var registeredPages:Set<PageKey> {surface.registered}
     private var animation:Task<Void,Never>?
     private var dismissal:Task<Void,Never>?
     private var monitor:Task<Void,Never>?
@@ -42,11 +46,11 @@ final class TopPanel:NSPanel {
     private(set) var running=false
     private var destination=NSRect.zero
     private var event:Event {
-        Event(busy:model.busy || model.collecting,review:model.review.working,answer:model.hasAnswer,failed:model.failed || model.review.error != nil,
+        Event(waiting:model.waitingForWindow,busy:model.busy || model.collecting,review:model.review.working,compared:model.review.result != nil,answer:model.hasAnswer,failed:model.failed || model.review.error != nil,
               shot:model.captured,exercise:model.exercise,hold:model.holdResults,dwell:model.panel[model.exercise],mode:model.panel.mode)
     }
     private struct Event:Equatable {
-        let busy,review,answer,failed:Bool
+        let waiting,busy,review,compared,answer,failed:Bool
         let shot:Int
         let exercise:Exercise
         let hold:Bool
@@ -63,6 +67,7 @@ final class TopPanel:NSPanel {
         let host=HoverHost(rootView:Island(model:model,surface:surface))
         host.sizingOptions=[]
         host.hover={ [weak self] inside in self?.setHover(inside) }
+        surface.turn={ [weak self] key in self?.turnPage(key) }
         contentView=host
     }
     func present(_ screen:NSScreen?) {
@@ -80,12 +85,14 @@ final class TopPanel:NSPanel {
         }
     }
     private func stopTasks() {
+        releasePageKeys()
         dismissal?.cancel();monitor?.cancel();animation?.cancel()
         dismissal=nil;monitor=nil;animation=nil;remaining=nil;deadline=nil
     }
     func dismiss(animated:Bool=false) {
         stopTasks()
         running=false;hovering=false;previous=nil
+        surface.clear()
         guard animated,isVisible,model.panel.motion,let anchor else {
             orderOut(nil);alphaValue=1;return
         }
@@ -93,11 +100,14 @@ final class TopPanel:NSPanel {
         move(to:rect(end),seconds:0.26,closing:true)
     }
     private func updateAnchor() {
-        guard let screen=PanelAnchor.resolve(model.panel.monitor,target:model.target,fallback:fallback,
+        // Keep a lost-window prompt on the display where the user was practising.
+        let lastScreen = model.needsWindow ? self.screen ?? fallback : fallback
+        guard let screen=PanelAnchor.resolve(model.panel.monitor,target:model.target,fallback:lastScreen,
                                              external:model.externalDisplay) else {
             animation?.cancel();animation=nil
             dismissal?.cancel();dismissal=nil
             anchor=nil;previous=nil;hovering=false
+            releasePageKeys()
             orderOut(nil)
             return
         }
@@ -125,12 +135,46 @@ final class TopPanel:NSPanel {
         guard anchor != nil else {return}
         let state=event
         let start=previous==nil
+        if previous?.shot != state.shot || previous?.exercise != state.exercise ||
+            previous?.answer != state.answer || previous?.compared != state.compared {
+            surface.load(model)
+        }
+        updatePageKeys()
         if previous != state {
             previous=state
             folded=false
             schedule()
         }
         resize(seconds:start ? 0.34:(state.busy ? 0.15:0.28))
+    }
+    private var paging:Bool {
+        running && anchor != nil && model.isAbility && model.active && model.hasAnswer &&
+            model.canSwitch && !model.collecting && pageCount>1
+    }
+    private var attemptedPages=false
+    private func releasePageKeys() {
+        guard attemptedPages else {return}
+        for (_,key) in pageKeys {key.clear()}
+        surface.registered=[]
+        attemptedPages=false
+    }
+    private func updatePageKeys() {
+        guard paging else {releasePageKeys();return}
+        guard !attemptedPages else {return}
+        attemptedPages=true
+        for (direction,key) in pageKeys {
+            if key.bindPage(direction,{ [weak self] in self?.turnPage(direction) }) {
+                surface.registered.insert(direction)
+            }
+        }
+    }
+    private func turnPage(_ direction:PageKey) {
+        guard paging else {return}
+        let index=pageIndex+direction.offset
+        if surface.pages.indices.contains(index) {surface.pageIndex=index}
+        folded=false
+        schedule()
+        resize(seconds:0.16)
     }
     func setHover(_ inside:Bool) {
         guard running,inside != hovering else {return}
@@ -148,7 +192,7 @@ final class TopPanel:NSPanel {
     private func schedule(delay:TimeInterval?=nil) {
         dismissal?.cancel();deadline=nil;remaining=nil
         let e=event
-        guard !e.busy else {return}
+        guard !e.busy,!e.waiting else {return}
         if e.answer && (e.hold || e.dwell == .always) {return}
         let time=delay ?? (e.failed ? 6:(e.answer ? Double(e.dwell.rawValue):1.6))
         guard !hovering else {remaining=time;return}
@@ -166,7 +210,7 @@ final class TopPanel:NSPanel {
     }
     private func resize(seconds:Double) {
         guard let anchor else {return}
-        let open=Island.size(model,attached:anchor.attached)
+        let open=Island.size(model,attached:anchor.attached,surface:surface)
         let shut=anchor.attached ? NSSize(width:anchor.lip,height:6):NSSize(width:456,height:42)
         let target=rect(folded ? shut:open)
         if target==destination && model.panel.motion && animation != nil && seconds>0 {return}
@@ -188,7 +232,7 @@ final class TopPanel:NSPanel {
                 guard let self else {return}
                 let t=min(1,(CACurrentMediaTime()-begin)/seconds)
                 if t>=1 {
-                    self.setFrame(toFrame,display:true)
+                    if self.frame != toFrame {self.setFrame(toFrame,display:true)}
                     if closing {self.orderOut(nil);self.alphaValue=1}
                     self.animation=nil
                     return
@@ -197,7 +241,9 @@ final class TopPanel:NSPanel {
                 let factor=from.height>toFrame.height ? 1+u*u*u : 1+2.15*u*u*u+1.15*u*u
                 let size=NSSize(width:(from.width+(toFrame.width-from.width)*factor).rounded(),
                                 height:(from.height+(toFrame.height-from.height)*factor).rounded())
-                self.setFrame(self.rect(size),display:true)
+                // Rounding produces repeated frames near the end of the animation.
+                let next=self.rect(size)
+                if self.frame != next {self.setFrame(next,display:true)}
                 if closing {self.alphaValue=1-t}
                 do {try await Task.sleep(nanoseconds:15_000_000)} catch {return}
             }

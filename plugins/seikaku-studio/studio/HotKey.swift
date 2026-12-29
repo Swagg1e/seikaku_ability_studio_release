@@ -24,6 +24,13 @@ enum SwitchKey:String,CaseIterable {
     }
 }
 
+enum PageKey:CaseIterable {
+    case previous,next
+    var code:UInt32 {UInt32(self == .previous ? kVK_LeftArrow:kVK_RightArrow)}
+    var offset:Int {self == .previous ? -1:1}
+    var label:String {self == .previous ? "⌥⇧←":"⌥⇧→"}
+}
+
 // Register each combination separately. IDs must be unique across simultaneous bindings. No global key monitor or Accessibility permission.
 @MainActor final class CaptureKey {
     private var key: EventHotKeyRef?
@@ -39,6 +46,13 @@ enum SwitchKey:String,CaseIterable {
     }
     func bindCancel(_ action:@escaping ()->Void) -> Bool {
         bind(.option,keyCode:UInt32(kVK_Escape),action)
+    }
+    static let focusLabel="⌥⇧B"
+    func bindFocus(_ action:@escaping ()->Void) -> Bool {
+        bind(.shift,keyCode:UInt32(kVK_ANSI_B),action)
+    }
+    func bindPage(_ direction:PageKey,_ action:@escaping ()->Void) -> Bool {
+        bind(.shift,keyCode:direction.code,action)
     }
     func bindSwitch(_ key:SwitchKey,global:Bool,_ action:@escaping ()->Void) -> Bool {
         if global {return bind(.shift,keyCode:key.keyCode,action)}
@@ -83,9 +97,12 @@ enum SwitchKey:String,CaseIterable {
         // can arrive as ordinary keyDown rather than a system HotKey event.
         let flags:NSEvent.ModifierFlags = shortcut == .shift ? [.shift,.option]:
             shortcut == .control ? [.control,.option]:[.option]
+        // Arrow events can carry .function even without a physical Fn press.
+        let mask:NSEvent.ModifierFlags=PageKey.allCases.contains{$0.code==keyCode}
+            ? [.command,.shift,.option,.control]:[.command,.shift,.option,.control,.function]
         local=NSEvent.addLocalMonitorForEvents(matching:.keyDown){ [weak self] event in
             guard event.keyCode==UInt16(keyCode),
-                  event.modifierFlags.intersection([.command,.shift,.option,.control,.function])==flags
+                  event.modifierFlags.intersection(mask)==flags
             else {return event}
             if !event.isARepeat {self?.onPress?()}
             return nil
