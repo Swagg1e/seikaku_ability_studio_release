@@ -42,6 +42,12 @@ with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,SEIKAKU_HOME=d):
         stamp.symlink_to(local)
         assert not check.notice()
         assert local.read_bytes()==manifest("2.8.9")
+    with patch.object(check,"LOCAL",root/"missing"),patch.object(check,"fetch",return_value=manifest("99.0.0")) as fetch:
+        stamp.unlink()
+        with patch.object(check.installed,"current",side_effect=RuntimeError()):
+            assert not check.notice() and not fetch.called
+        with patch.object(check.installed,"current",return_value=plugin.ROOT):
+            assert "99.0.0" in check.notice() and fetch.call_count==1
 print("PASS update notification, numeric versions, opt out, timeout, 24h throttle including failures and invalid data")
 with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,SEIKAKU_HOME=d):
     assert check.TOOL in plugin.handle("tools/list",{})["tools"]

@@ -101,11 +101,15 @@ https://github.com/Swagg1e/seikaku_ability_studio_release.git
 
 ## 以后怎么更新
 
+结束练习，按 **⌘Q** 退出 Studio，再发送下面的指令。
+
 ```text
 请从下面的仓库更新这台 Mac 上的 Seikaku Studio 发布版。
 https://github.com/Swagg1e/seikaku_ability_studio_release.git
-保留本机签名和设置，更新后帮我核对版本。
+保留本机签名和设置，更新后帮我核对版本、插件连接和启动路径。
 ```
+
+更新后可在原对话中启动练习。建议新建对话加载最新插件说明。如果原对话提示无法启动，请按[更新后的排查步骤](docs/常见问题.md#安装与权限)操作。
 
 ---
 

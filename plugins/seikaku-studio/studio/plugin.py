@@ -8,8 +8,9 @@ import time
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
+import installed
 import update_check
-from engine import MODELS, RULES, TYPES, checked_profile
+from engine import CLI, MODELS, RULES, TYPES, checked_profile
 
 TOOL=dict(name="seikaku_studio_launch",
           description="只有用户在会话中确认七项完整画像和强度并要求启动后，才可按确认稿打开练习浮窗。打开时不采集。",
@@ -47,8 +48,12 @@ def launch(context):
     return open_app(context)
 
 def open_app(context):
-    app=subprocess.check_output(["/bin/zsh",str(ROOT/"start.command"),"--path"],cwd=ROOT,
-                                timeout=100,text=True).strip()
+    studio=installed.current(ROOT,CLI)
+    try:
+        app=subprocess.check_output(["/bin/zsh",str(studio/"start.command"),"--path"],cwd=studio,
+                                    timeout=100,text=True).strip()
+    except FileNotFoundError:
+        raise RuntimeError(installed.RECONNECT) from None
     # LaunchServices routes an empty marker to the running app or starts it once.
     # The handoff is temporary. The app separately manages the latest settings for each mode.
     with tempfile.TemporaryDirectory(prefix="seikaku-launch-") as wd:
@@ -59,7 +64,7 @@ def open_app(context):
         src.write_text(json.dumps(context,ensure_ascii=False))
         marker.touch(mode=0o600)
         args=["/usr/bin/open","-a",app,str(marker)]
-        subprocess.run(args,check=True,timeout=10)
+        subprocess.run(args,cwd=studio,check=True,timeout=10)
         start=time.monotonic()
         while time.monotonic()-start<15:
             if ack.exists():
@@ -78,13 +83,13 @@ def open_app(context):
             message+=("正在显示首次权限引导。请告知用户，如需快速绑定或从列表选择应用窗口，"
                       "请点「前往授权」，在「隐私与安全 → 录屏与系统录音」中开启 Seikaku Studio，"
                       "再按提示重启。也可选「仅用系统选窗」。")
-        return message+"本次操作未触发截图。"+update_check.notice()
+        return message+"本次操作未触发截图。"+update_check.notice(studio)
 
 
 def handle(method, params):
     if method=="initialize":
         return dict(protocolVersion=params.get("protocolVersion","2024-11-05"),capabilities={"tools":{}},
-                    serverInfo=dict(name="seikaku-studio",version="2.11.4"))
+                    serverInfo=dict(name="seikaku-studio",version="2.11.5"))
     if method=="ping": return {}
     if method=="tools/list": return dict(tools=[TOOL,ABILITY_TOOL,update_check.TOOL])
     if method=="tools/call" and params.get("name")==update_check.TOOL["name"]:

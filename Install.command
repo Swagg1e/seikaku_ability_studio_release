@@ -24,8 +24,9 @@ codesign --verify --strict "$app"
 if [[ -z "$entry" ]]; then "$cli" plugin marketplace add "$PWD"; fi
 "$cli" plugin add seikaku-studio@seikaku-local
 "$cli" plugin list --marketplace seikaku-local
+/usr/bin/python3 -IB plugins/seikaku-studio/studio/installed.py "$cli" "$app"
 if [[ "${1:-}" != --no-launch ]]; then
  /usr/bin/open "$app"
  echo "已打开 Seikaku Studio。"
 fi
-echo "请新建本地 Codex 会话。能力练习用「启动 Ability Studio」，性格练习用「启动 Seikaku Studio，先确认画像」。"
+echo "建议新建对话加载最新插件说明。能力练习用「启动 Ability Studio」，性格练习用「启动 Seikaku Studio，先确认画像」。"

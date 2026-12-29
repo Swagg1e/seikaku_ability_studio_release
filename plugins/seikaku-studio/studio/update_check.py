@@ -7,6 +7,8 @@ import re
 import stat
 import subprocess
 import time
+import installed
+from engine import CLI
 
 REPO="https://github.com/Swagg1e/seikaku_ability_studio_release"
 URL="https://raw.githubusercontent.com/Swagg1e/seikaku_ability_studio_release/main/plugins/seikaku-studio/.codex-plugin/plugin.json"
@@ -58,10 +60,13 @@ def claim(root,now):
     finally:
         os.close(fd)
 
-def notice():
+def notice(studio=None):
     try:
         root=Path(os.environ.get("SEIKAKU_HOME",Path.home()/"Library/Application Support/Seikaku Studio Release"))
-        current=version(LOCAL.read_bytes())
+        if studio is None and not LOCAL.is_file():
+            studio=installed.current(installed.ROOT,CLI)
+        manifest=LOCAL if studio is None else studio.parent/installed.MANIFEST
+        current=version(manifest.read_bytes())
         if not claim(root,time.time()):
             return ""
         latest=version(fetch())
@@ -70,7 +75,7 @@ def notice():
         old,new=(".".join(map(str,v)) for v in (current,latest))
         return (f"\nSeikaku Studio 有新版本 {new}，当前为 {old}。查看更新 {REPO} 。"
                 "如需更新，请在练习结束后说「把 Seikaku Studio 发布版更新到最新版」。本次没有安装更新。")
-    except (OSError,ValueError,OverflowError,RecursionError,subprocess.SubprocessError):
+    except (OSError,ValueError,OverflowError,RuntimeError,subprocess.SubprocessError):
         return ""
 
 TOOL=dict(name="seikaku_studio_check_update",
