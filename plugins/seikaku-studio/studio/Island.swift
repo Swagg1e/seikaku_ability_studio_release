@@ -136,7 +136,7 @@ struct Island:View {
                 .foregroundStyle(tint).padding(.horizontal,8).frame(height:24)
                 .background(tint.opacity(0.15),in:Capsule())
         }.fixedSize().disabled(!running && !model.canVerify)
-            .help(running ? "取消验算并保留首答":"用原题图独立验算一次，高推理会额外使用 Codex 额度")
+            .help(running ? PracticeHelp.cancelReview:PracticeHelp.verify)
     }
     @ViewBuilder private var indicator:some View {
         if failed {
@@ -177,7 +177,7 @@ struct Island:View {
                     }.padding(.horizontal,9).frame(height:25).foregroundStyle(color)
                         .background(color.opacity(0.15),in:Capsule())
                 }.fixedSize().disabled(!model.canBindFocus)
-                    .help("绑定前台应用窗口，不截图").accessibilityLabel("绑定当前窗口")
+                    .help("绑定当前窗口，不截图。截图前请确认窗口中没有无关信息。").accessibilityLabel("绑定当前窗口")
             }.frame(height:25)
         }.font(.system(size:12)).buttonStyle(.plain)
     }
@@ -187,13 +187,13 @@ struct Island:View {
             Spacer(minLength:0)
             Button {model.appendShot()} label:{
                 Text("＋ 加图"+(model.appendBound ? " "+model.appendShortcut.rawValue:""))
-            }.disabled(!model.canAppend).help("只暂存当前画面，最多四张")
+            }.disabled(!model.canAppend).help(PracticeHelp.append)
             Button {model.readOnce()} label:{
                 Text("发送"+(model.keyBound ? " "+model.shortcut.rawValue:""))
                     .fontWeight(.semibold).foregroundStyle(color).padding(.horizontal,9)
                     .frame(height:24).background(color.opacity(0.16),in:Capsule())
-            }.disabled(!model.canCapture).help("仅发送已暂存的图片，不再截图")
-            Button(model.cancelBound ? "取消 ⌥Esc":"取消"){model.cancelCurrent()}
+            }.disabled(!model.canCapture).help(PracticeHelp.send)
+            Button(model.cancelBound ? "取消 ⌥Esc":"取消"){model.cancelCurrent()}.help(PracticeHelp.discard)
             Button {model.compact?(false)} label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}
                 .help("展开主窗口")
         }.font(.system(size:12)).buttonStyle(.plain).frame(height:24)
@@ -220,14 +220,14 @@ struct Island:View {
             if !model.needsWindow && !model.analyzing && !model.review.working {
                 if model.isAbility {
                     if model.canSupplement {
-                        Button("补图"){model.supplement()}.fixedSize().help("取回上次题图，继续加图后重新发送")
+                        Button("补图"){model.supplement()}.fixedSize().help(PracticeHelp.supplement)
                     }
                     Button {model.appendShot()} label:{
                         HStack(spacing:3) {
                             Image(systemName:"plus.square.on.square")
                             if !showsVerification && !model.canSupplement {Text("加图"+(model.appendBound ? " "+model.appendShortcut.rawValue:""))}
                         }.frame(height:24).contentShape(Rectangle())
-                    }.fixedSize().disabled(!model.canAppend).help("新建一组，暂存第一张图")
+                    }.fixedSize().disabled(!model.canAppend).help(PracticeHelp.append)
                 }
                 Button {model.readOnce()} label:{
                     HStack(spacing:4){
@@ -236,7 +236,7 @@ struct Island:View {
                         if model.keyBound && !showsVerification {Text(model.shortcut.rawValue).opacity(0.8)}
                     }.foregroundStyle(color).padding(.horizontal,8).frame(height:24)
                         .background(color.opacity(0.14),in:Capsule())
-                }.fixedSize().disabled(!model.canCapture).help("截取所选窗口当前画面").accessibilityLabel("截图")
+                }.fixedSize().disabled(!model.canCapture).help(PracticeHelp.capture).accessibilityLabel("截图")
             }
             if model.hasAnswer && model.panel[model.exercise] != .always {
                 Button {model.holdResults.toggle()} label:{

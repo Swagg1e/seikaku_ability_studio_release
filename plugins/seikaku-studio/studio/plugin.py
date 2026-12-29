@@ -75,8 +75,8 @@ def open_app(context):
         else:
             message="Seikaku Studio 性格练习已打开，企业名、模拟画像和启动设置逐字一致。"
         if response.get("screenAccess")=="setup":
-            message+=("正在显示首次权限引导。请告知用户，若想从列表选择 Chrome 窗口，"
-                      "请点「前往授权」，在「隐私与安全 → 录屏与系统录音」开启 Seikaku Studio，"
+            message+=("正在显示首次权限引导。请告知用户，如需快速绑定或从列表选择应用窗口，"
+                      "请点「前往授权」，在「隐私与安全 → 录屏与系统录音」中开启 Seikaku Studio，"
                       "再按提示重启。也可选「仅用系统选窗」。")
         return message+"本次操作未触发截图。"+update_check.notice()
 
@@ -84,7 +84,7 @@ def open_app(context):
 def handle(method, params):
     if method=="initialize":
         return dict(protocolVersion=params.get("protocolVersion","2024-11-05"),capabilities={"tools":{}},
-                    serverInfo=dict(name="seikaku-studio",version="2.11.3"))
+                    serverInfo=dict(name="seikaku-studio",version="2.11.4"))
     if method=="ping": return {}
     if method=="tools/list": return dict(tools=[TOOL,ABILITY_TOOL,update_check.TOOL])
     if method=="tools/call" and params.get("name")==update_check.TOOL["name"]:

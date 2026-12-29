@@ -17,7 +17,7 @@ struct Panel:View {
         VStack(alignment:.leading,spacing:14) {
             Label("先在 ChatGPT 确认模拟画像",systemImage:"person.crop.circle.badge.checkmark")
                 .font(.headline)
-            Text("在本地 Codex 会话中讨论画像与选项强度。确认后，插件会把画像送到这个窗口，你就可以选择练习窗口了。")
+            Text("在对话中确认模拟画像和选项强度。收到配置后，即可选择练习窗口。")
                 .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             let request="使用 Seikaku Studio，和我确认本次性格练习的模拟画像与选项强度。如果本会话中已有我确认的完整设定，请直接沿用并在当前窗口启动性格练习。"
             Text(request).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
@@ -135,11 +135,11 @@ struct Panel:View {
                                 .resizable().scaledToFit().frame(width:460,height:395)
                         }.padding(8)
                     }
-                    if model.canSupplement {Button("补图"){model.supplement()}.help("取回上次题图并继续加图")}
+                if model.canSupplement {Button("补图"){model.supplement()}.help(PracticeHelp.supplement)}
                 }
                 Button {model.verify()} label:{Label("Astra 验算",systemImage:"checkmark.seal")}
                     .disabled(!model.canVerify)
-                    .help("将上次发送的全部题图交给 Astra 高推理独立复核，使用 Codex 额度。保留原答案。")
+                        .help(PracticeHelp.verify)
             }
             if model.collecting {DraftStrip(model:model)}
             ScrollView {
@@ -245,15 +245,15 @@ struct Panel:View {
                 .onChange(of:model.exercise){_,_ in inspect=false;preview=false;copied=false}
                 Spacer()
                 Button {model.showingSettings=true} label:{
-                    Label("重新加载 Codex 配置",systemImage:"arrow.clockwise")
+                    Label("重新加载练习配置",systemImage:"arrow.clockwise")
                 }.disabled(!model.canSwitch)
             }
             if let note=model.configNote {Text(note).font(.caption).foregroundStyle(.orange)}
             if model.isAbility {
                 VStack(alignment:.leading,spacing:6) {
                     Label(model.reply?.topic ?? "各类网测通用 · 自动识别题型",systemImage:"text.viewfinder").font(.headline)
-                    Text(model.selectedModel == .auto ? "Terra 首答，按需用 Sol 复核。等满 10 秒，普通读图可用 Astra 重试，GAB 用 Sol。":"使用 \(model.selectedModel.title) 快速分析。更换模型后，下次截图生效。")
-                        .font(.callout)
+                    Text(model.selectedModel == .auto ? "Terra 首答，按需由 Sol 复核一次。等待满 10 秒可重试。复核和重试会额外消耗订阅额度。":"使用 \(model.selectedModel.title) 快速分析。更换模型后，下次截图生效。")
+                        .font(.callout).fixedSize(horizontal:false,vertical:true)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
                     .background(.teal.opacity(0.09),in:RoundedRectangle(cornerRadius:14))
             } else if model.hasPortrait {
@@ -277,11 +277,12 @@ struct Panel:View {
                 if model.active {
                     Button("返回浮窗"){model.compact?(true)}.disabled(!model.canShowPanel)
                     if model.collecting {
-                        Button("取消"){model.cancelCurrent()}
+                        Button("取消"){model.cancelCurrent()}.help(PracticeHelp.discard)
                     } else if !model.waitingForWindow {CaptureClock(model:model)}
                     if !model.busy && !model.waitingForWindow {
-                        if model.isAbility {Button("加图"){model.appendShot()}.disabled(!model.canAppend)}
+                        if model.isAbility {Button("加图"){model.appendShot()}.disabled(!model.canAppend).help(PracticeHelp.append)}
                         Button(model.actionTitle){model.readOnce()}.disabled(!model.canCapture)
+                            .help(model.collecting ? PracticeHelp.send:PracticeHelp.capture)
                             .modifier(Shutter(count:model.captured,moving:model.panel.motion))
                     }
                     Button("完成"){model.finish()}.disabled(model.picking).buttonStyle(.borderedProminent).tint(accent)

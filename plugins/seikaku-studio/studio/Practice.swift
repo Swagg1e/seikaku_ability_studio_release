@@ -168,10 +168,10 @@ final class Practice:ObservableObject {
         catch {configNote="本次设置已应用，但未能保存到本机。"}
     }
     func restore(_ mode:Exercise) throws {
-        guard let p=try store.read(mode) else {throw Failure(error:"本机没有此配置，请在 Codex 会话重新发送")}
+        guard let p=try store.read(mode) else {throw Failure(error:"本机没有此配置，请回到原对话重新发送")}
         try receive(p)
         configNote=nil
-        status=target==nil ? "已加载 Codex 配置，请选择窗口":"已加载 Codex 配置 · 未截图"
+        status=target==nil ? "已加载练习配置，请选择窗口":"已加载练习配置 · 未截图"
     }
     // The other tab can retain its own source and results, never a running worker or hotkey.
     private struct SavedPractice {
@@ -456,8 +456,7 @@ final class Practice:ObservableObject {
         if active {
             clearCurrent()
             arm()
-            let app=window.name.components(separatedBy:" · ").first ?? "窗口"
-            let action=quick ? "已绑定 "+app:"已换窗口"
+            let action=quick ? "已绑定当前窗口":"已换窗口"
             status=keyBound ? action+" · 等待截图":action+"，请点击截图"
             if returnToPanel {compact?(true)}
             return

@@ -26,6 +26,7 @@ with tempfile.TemporaryDirectory(prefix="studio-setup-") as wd:
     with patch.object(plugin.subprocess,"check_output",return_value=str(app)):
         for msg in (plugin.launch_ability({}),plugin.launch(json.loads((src/"tests/fixture.json").read_text()))):
             assert "前往授权" in msg and "仅用系统选窗" in msg
+            assert "快速绑定或从列表选择应用窗口" in msg and "本次操作未触发截图" in msg
     print("PASS permission reminder in both handoffs; test uses simulated permission results",flush=True)
     result=root/"result"
     for _ in range(100):

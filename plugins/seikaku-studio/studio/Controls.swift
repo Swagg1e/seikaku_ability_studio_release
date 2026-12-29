@@ -1,6 +1,18 @@
 import SwiftUI
 import ScreenCaptureKit
 
+// Shared by the main window, floating panel and menu bar.
+enum PracticeHelp {
+    static let capture = "截取所选窗口并分析。在线分析会消耗订阅额度。"
+    static let append = "仅在本机暂存，最多 4 张，暂不发送。"
+    static let send = "发送全部暂存图片，不再截图。在线分析会消耗订阅额度。"
+    static let supplement = "取回上次题图，暂不发送。补图后重新发送会消耗订阅额度。"
+    static let verify = "使用上次题图独立验算，保留原答案。验算会额外消耗订阅额度。"
+    static let cancel = "停止等待，保留练习进度。已发送的内容无法撤回，仍可能消耗订阅额度。"
+    static let cancelReview = "停止验算，保留首答。已发送的请求仍可能消耗订阅额度。"
+    static let discard = "清空本机暂存的图片，不发送。"
+}
+
 // The same numbered previews are used in the top panel and the main window.
 struct DraftStrip:View {
     @ObservedObject var model:Practice
@@ -59,13 +71,13 @@ struct CaptureClock:View {
                                 .foregroundStyle(Color.orange).padding(.horizontal,6).frame(height:23)
                                 .background(Color.orange.opacity(0.15),in:Capsule())
                         }.buttonStyle(.plain)
-                            .help("停止本次等待，用原截图进行\(model.retryTitle)（低推理），额外使用 Codex 额度。下一题恢复原设置。")
+                            .help("停止当前等待，使用原题内容重试一次，额外消耗订阅额度。下一题恢复原设置。")
                             .accessibilityLabel(model.retryTitle)
                     }
                     Button {model.cancelAnalysis()} label:{
                         HStack(spacing:3) {Image(systemName:"xmark.circle");Text("取消")}
                             .frame(height:23).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help((model.cancelBound ? "⌥Esc · ":"")+"取消本题，保留窗口和进度。已发送的请求仍可能消耗额度。")
+                    }.buttonStyle(.plain).help((model.cancelBound ? "⌥Esc · ":"")+PracticeHelp.cancel)
                         .accessibilityLabel("取消本题分析")
                 }.fixedSize()
             }.fixedSize()
@@ -179,20 +191,20 @@ struct ConfigurationSheet:View {
                     Button("移除"){remove=mode}
                 }
             } else {
-                Text("暂无配置，可从 Codex 会话启动\(mode.title)。").foregroundStyle(.secondary)
+                Text("暂无配置，请从原对话启动\(mode.title)。").foregroundStyle(.secondary)
             }
         }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
             .background(.background,in:RoundedRectangle(cornerRadius:12))
     }
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
-            Text("重新加载 Codex 配置").font(.title2.bold())
+            Text("重新加载练习配置").font(.title2.bold())
             Text("选择上次从会话收到的设置。重启后需要重新选窗，加载不会截图。")
                 .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             ForEach(Exercise.allCases,id:\.self){mode in item(mode)}
             if let problem {Text(problem).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)}
-            Toggle("在这台 Mac 上保留每种练习最近一次的 Codex 配置",isOn:$model.rememberSettings)
-            Text("仅保存已确认的画像、强度和模型设置。关闭后停止保存，已有配置可单独移除。截图和练习记录不会写入配置。")
+            Toggle("在本机保留每种练习的最近一次配置",isOn:$model.rememberSettings)
+            Text("配置包含模型设置。性格练习还保存企业名称、模拟画像和选项强度。关闭后停止保存，已有配置可单独移除。截图和练习记录不会写入配置。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             HStack {
                 Spacer()
@@ -227,7 +239,7 @@ struct VerificationCard:View {
                     ProgressView().controlSize(.small)
                     Text("正在独立分析上次截图…")
                     Spacer()
-                    Button("取消验算"){model.endReview()}
+                Button("取消验算"){model.endReview()}.help(PracticeHelp.cancelReview)
                 }
             } else if let message=model.review.error {
                 Text(message).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)

@@ -17,7 +17,7 @@ struct ConfigurationStore {
         }
     }
     func save(_ value:Profile) throws {
-        guard value.ready else {throw Failure(error:"仅保存已确认的 Codex 设置")}
+        guard value.ready else {throw Failure(error:"仅保存已确认的练习配置")}
         let bytes=try JSONEncoder().encode(value)
         guard bytes.count<=65536 else {throw Failure(error:"配置过大")}
         try fm.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])

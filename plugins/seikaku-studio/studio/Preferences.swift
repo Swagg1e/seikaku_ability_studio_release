@@ -62,7 +62,7 @@ struct QuotaFooter:View {
     @State private var showInfo=false
     var body:some View {
         HStack(alignment:.firstTextBaseline,spacing:7) {
-            Text("使用 Codex 订阅额度。仅用于自制或获准的模拟练习。")
+            Text("在线分析会消耗订阅额度。请仅用于自制或获准的模拟练习。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:0)
             Button {showInfo=true} label:{Image(systemName:"info.circle")}
@@ -71,10 +71,11 @@ struct QuotaFooter:View {
                 .popover(isPresented:$showInfo) {
                     VStack(alignment:.leading,spacing:10) {
                         Label("额度和隐私",systemImage:"info.circle").font(.headline)
-                        Text("截图或加图时才读取选定窗口。加图只在本机暂存，确认发送时提交全部已存图。部分单图言语题发送本机识别的文字，其他能力题和读图复核发送题图。性格练习发送题图、画像和本次参照。请避免显示无关内容。")
-                        Text("等待 10 秒后可用原图或整组图重试，会额外请求模型。取消不能退回已消耗的额度。自动模式可能用 Sol 再请求一次。Astra 独立验算使用上次题图，性格练习另附画像。")
-                        Text("此处不查询账户余量。请遵守测评规则，自行核对、填写和提交。").foregroundStyle(.secondary)
-                    }.fixedSize(horizontal:false,vertical:true).padding(18).frame(width:350)
+                        Text("**截图范围**　选窗不会截图。绑定虚拟机窗口后，截图会包含整个窗口。截图前请确认没有无关信息。加图仅在本机暂存，确认发送时提交整组图片。")
+                        Text("**在线分析**　能力练习会向 ChatGPT 发送题图或识别文字。部分阅读题首次只发送文字，读图复核或验算时会发送题图。性格练习会发送题图、企业名称、模拟画像和本轮参照，独立验算不附本轮参照。")
+                        Text("**订阅额度**　在线分析会消耗额度。自动模式可能追加一次复核。在线复核、重试、补图后重发和独立验算会增加用量。取消等待无法撤回已发送的内容，已消耗的额度不会退回。本应用不查询剩余额度。")
+                        Text("**使用范围**　请仅用于自制或获准的模拟练习。正式测评前请确认规则，未经允许请勿使用。请自行核对、填写和提交。").foregroundStyle(.secondary)
+                    }.fixedSize(horizontal:false,vertical:true).padding(18).frame(width:390)
                 }
         }
     }

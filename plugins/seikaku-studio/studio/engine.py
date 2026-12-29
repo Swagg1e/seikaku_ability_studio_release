@@ -227,7 +227,7 @@ def validate(page):
 
 
 def alarm(*_):
-    raise TimeoutError("ChatGPT 响应超时，请稍后重试")
+    raise TimeoutError("在线分析超时，请稍后重试")
 
 
 class Session:
@@ -267,7 +267,7 @@ class Session:
         while True:
             line=self.p.stdout.readline()
             if not line:
-                raise RuntimeError("本地 Codex App Server 已退出")
+                raise RuntimeError("本地分析服务已退出，请重新启动练习")
             msg=json.loads(line)
             if "id" in msg and "method" in msg:
                 self.send(dict(id=msg["id"],error=dict(code=-32601,message="Tools disabled")))
@@ -284,11 +284,11 @@ class Session:
             return msg["result"]
 
     def connect(self):
-        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.11.3"))
+        self.request("initialize",clientInfo=dict(name="seikaku_studio",title="Seikaku Studio",version="2.11.4"))
         self.send(dict(method="initialized"))
         acct=self.request("account/read",refreshToken=False).get("account")
         if not acct or acct["type"]!="chatgpt":
-            raise RuntimeError("需要 Codex 的 ChatGPT 登录，未使用 API 密钥")
+            raise RuntimeError("请在 ChatGPT 客户端登录并启用 Codex 模式，随后重试。")
         self.catalog = self.request("model/list")["data"]
 
     def choose(self, preferred):

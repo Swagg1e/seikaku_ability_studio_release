@@ -102,7 +102,7 @@ extension Studio:NSMenuDelegate {
         }
         menu.addItem(.separator())
         add("显示主窗口","macwindow",#selector(expand))
-        add("重新加载 Codex 配置…","arrow.clockwise",#selector(settingsFromMenu),enabled:model.canSwitch)
+        add("重新加载练习配置…","arrow.clockwise",#selector(settingsFromMenu),enabled:model.canSwitch)
         if model.ready {
             add((model.active && !model.waitingForWindow) || model.target != nil ? "重新选择窗口…":"选择练习窗口…","macwindow.badge.plus",
                 #selector(chooseFromMenu),enabled:model.canSwitch)
@@ -111,11 +111,15 @@ extension Studio:NSMenuDelegate {
             add("显示练习浮窗","rectangle.topthird.inset.filled",#selector(showIsland),enabled:model.canShowPanel)
             let hint=model.keyBound ? "    "+model.shortcut.rawValue:""
             add((model.collecting ? model.actionTitle:"截图分析")+hint,model.collecting ? "paperplane":"camera",#selector(captureFromMenu),enabled:model.canCapture)
+                .toolTip=model.collecting ? PracticeHelp.send:PracticeHelp.capture
             if model.isAbility {
                 add("加图"+(model.appendBound ? "    "+model.appendShortcut.rawValue:""),"plus.square.on.square",#selector(appendFromMenu),enabled:model.canAppend)
+                    .toolTip=PracticeHelp.append
                 add("取消暂存或请求"+(model.cancelBound ? "    ⌥ Esc":""),"xmark.circle",#selector(cancelFromMenu),enabled:model.canCancel)
+                    .toolTip=model.review.working ? PracticeHelp.cancelReview:(model.collecting ? PracticeHelp.discard:PracticeHelp.cancel)
             }
             add("Astra 验算","checkmark.seal",#selector(verifyFromMenu),enabled:model.canVerify)
+                .toolTip=PracticeHelp.verify
         } else if model.ready {
             if model.target==nil {add("快速开始","bolt.fill",#selector(quickStartFromMenu),enabled:model.canQuickStart)}
             add("开始练习","play",#selector(startFromMenu),enabled:model.target != nil && model.canSwitch)

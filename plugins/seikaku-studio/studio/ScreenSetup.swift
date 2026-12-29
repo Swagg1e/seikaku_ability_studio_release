@@ -90,7 +90,7 @@ import SwiftUI
     }
     func restartFailed() {
         restarting=false
-        message="未能自动重启。请按 ⌘Q 退出，再从 Codex 或启动脚本打开 Studio。"
+        message="未能自动重启。请按 ⌘Q 退出，再从原对话或启动脚本打开 Studio。"
     }
 }
 
@@ -135,7 +135,7 @@ struct ScreenSetupView:View {
             }
             Text(granted ? "可以选择练习窗口了":"设置屏幕录制权限")
                 .font(.system(size:24,weight:.semibold,design:.rounded))
-            Text("授权后可以直接从列表选择应用窗口。Studio 只在你点「截图」「加图」或按对应的截图快捷键时读取选定窗口，不持续录屏，也不录音。")
+            Text("授权后可快速绑定当前窗口，也可从列表选窗。只有截图或加图时才读取所选窗口的画面，不持续录屏，也不录音。")
                 .fixedSize(horizontal:false,vertical:true)
             VStack(alignment:.leading,spacing:14) {
                 instruction(1,"打开系统设置","进入「隐私与安全」中的「录屏与系统录音」。")
@@ -148,10 +148,10 @@ struct ScreenSetupView:View {
                 instruction(3,"返回 Studio","按系统提示退出并重新打开，或在此重启。重启后会再次检查权限。")
             }.padding(18).frame(maxWidth:.infinity,alignment:.leading)
                 .background(.background,in:RoundedRectangle(cornerRadius:14))
-            Text("分析时会将题图或识别文字发送给 ChatGPT，性格练习另附画像和本轮参照。也可以跳过授权，每次通过系统选择器选窗。")
+            Text("在线分析会将题图或识别文字发送给 ChatGPT，并消耗订阅额度。性格练习还会发送企业名称、模拟画像和本轮参照。也可跳过授权，每次通过系统选择器选窗。")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             if !model.rememberSettings || model.configNote != nil {
-                Text("当前配置未保存。重启后可能需要从 Codex 会话重新发送。").font(.callout).foregroundStyle(.orange)
+                Text("当前配置未保存。重启后可能需要从原对话重新发送。").font(.callout).foregroundStyle(.orange)
             }
             if let message=setup.message {Text(message).font(.callout).foregroundStyle(.orange)}
             Spacer(minLength:0)
