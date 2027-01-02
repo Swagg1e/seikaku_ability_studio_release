@@ -5,6 +5,7 @@ import SwiftUI
     @Published var edge=PanelEdge.top
     @Published private(set) var pages=[AnswerPage]()
     @Published var pageIndex=0
+    @Published var retryAvailable=false
     @Published var registered=Set<PageKey>()
     var turn:((PageKey)->Void)?
     var page:AnswerPage? {pages.indices.contains(pageIndex) ? pages[pageIndex]:nil}
@@ -118,25 +119,13 @@ struct Island:View {
     private var panelStatus:String {
         if model.isAbility {
             if model.review.working {return "Astra 验算中"}
-            if model.review.error != nil {return model.review.error=="已取消验算" ? "验算已取消":"验算失败"}
+            if model.review.error != nil {return model.review.failure==nil ? "验算已取消":"验算失败"}
             if let result=model.review.result {
                 return surface.page == nil ? "验算完成":String(format:"Astra %.1f 秒",result.seconds)
             }
             if model.hasAnswer,let reply=model.reply {return reply.answerSource}
         }
         return model.status
-    }
-    @ViewBuilder private var verifyButton:some View {
-        let running=model.review.working
-        let tint:Color=running ? .white:Color(red:0.84,green:0.74,blue:1)
-        Button {
-            if running {model.endReview()} else {model.verify()}
-        } label:{
-            Text(running ? "取消验算":"Astra 验算").fontWeight(.semibold)
-                .foregroundStyle(tint).padding(.horizontal,8).frame(height:24)
-                .background(tint.opacity(0.15),in:Capsule())
-        }.fixedSize().disabled(!running && !model.canVerify)
-            .help(running ? PracticeHelp.cancelReview:PracticeHelp.verify)
     }
     @ViewBuilder private var indicator:some View {
         if failed {
@@ -165,7 +154,7 @@ struct Island:View {
             }.frame(height:24)
             HStack(spacing:6) {
                 let hint=model.status != Practice.waitingTitle ? model.status :
-                    (model.focusKeyBound ? "先切到练习窗口":"⌥⇧B 已占用，请点右侧按钮")
+                    (model.focusKeyBound ? "先切到练习窗口":model.bindings[.focus].label+" 已占用，请点右侧按钮")
                 Text(hint).lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(model.status==Practice.waitingTitle && model.focusKeyBound ? Color.white.opacity(0.78):.orange)
                 Spacer(minLength:0)
@@ -173,7 +162,7 @@ struct Island:View {
                     HStack(spacing:5) {
                         Image(systemName:"scope")
                         Text(model.bindingFocus ? "正在绑定…":"绑定当前窗口").fontWeight(.semibold)
-                        if model.focusKeyBound {Text(CaptureKey.focusLabel).opacity(0.85)}
+                        if model.focusKeyBound {Text(model.bindings[.focus].label).opacity(0.85)}
                     }.padding(.horizontal,9).frame(height:25).foregroundStyle(color)
                         .background(color.opacity(0.15),in:Capsule())
                 }.fixedSize().disabled(!model.canBindFocus)
@@ -193,7 +182,7 @@ struct Island:View {
                     .fontWeight(.semibold).foregroundStyle(color).padding(.horizontal,9)
                     .frame(height:24).background(color.opacity(0.16),in:Capsule())
             }.disabled(!model.canCapture).help(PracticeHelp.send)
-            Button(model.cancelBound ? "取消 ⌥Esc":"取消"){model.cancelCurrent()}.help(PracticeHelp.discard)
+            Button(model.cancelBound ? "取消 "+model.bindings[.cancel].label:"取消"){model.cancelCurrent()}.help(PracticeHelp.discard)
             Button {model.compact?(false)} label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}
                 .help("展开主窗口")
         }.font(.system(size:12)).buttonStyle(.plain).frame(height:24)
@@ -216,7 +205,7 @@ struct Island:View {
             } else if model.busy || model.hasAnswer || !model.isAbility {
                 CaptureClock(model:model).layoutPriority(2)
             }
-            if showsVerification {verifyButton}
+            if showsVerification {AstraButton(model:model,location:.edge)}
             if !model.needsWindow && !model.analyzing && !model.review.working {
                 if model.isAbility {
                     if model.canSupplement {
@@ -321,7 +310,7 @@ struct Island:View {
         return Button {surface.turn?(direction)} label:{
             HStack(spacing:4) {
                 if previous {Image(systemName:"chevron.left")}
-                Text(surface.registered.contains(direction) ? direction.label:title)
+                Text(surface.registered.contains(direction) ? model.bindings[direction.action].label:title)
                 if !previous {Image(systemName:"chevron.right")}
             }.frame(width:66,height:16).contentShape(Rectangle())
         }.disabled(!surface.pages.indices.contains(surface.pageIndex+direction.offset))
@@ -339,6 +328,9 @@ struct Island:View {
                 }.frame(height:line.height)
             }
         }.frame(height:page.height)
+        pagination
+    }
+    @ViewBuilder private var pagination:some View {
         if surface.pages.count>1 {
             HStack(spacing:12) {
                 flip(.previous)
@@ -395,11 +387,16 @@ struct Island:View {
         }
     }
     var body:some View {
+        if surface.edge == .center {
+            CenterTools(model:model,surface:surface)
+        } else {edgePanel}
+    }
+    private var edgePanel:some View {
         let attached=surface.attached
         let shape=IslandOutline(attached:attached)
         let full=Self.size(model,attached:attached,surface:surface)
         let moving=model.panel.motion
-        GeometryReader { geo in
+        return GeometryReader { geo in
             let h=geo.size.height
             ZStack(alignment:.top) {
                 shape.fill(attached ? .black:Color(red:0.065,green:0.085,blue:0.10))

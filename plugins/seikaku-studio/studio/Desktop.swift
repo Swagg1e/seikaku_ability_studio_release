@@ -56,6 +56,9 @@ extension Studio:NSMenuDelegate {
         island.level=level
         island.collectionBehavior=[.managed,.participatesInCycle,.fullScreenAuxiliary,
                                    pinned ? .canJoinAllSpaces:.moveToActiveSpace]
+        island.resultPanel.level=level
+        island.resultPanel.collectionBehavior=[.managed,.ignoresCycle,.fullScreenAuxiliary,
+                                               pinned ? .canJoinAllSpaces:.moveToActiveSpace]
     }
 
     func installStatusItem() {
@@ -109,16 +112,25 @@ extension Studio:NSMenuDelegate {
         }
         if model.active {
             add("显示练习浮窗","rectangle.topthird.inset.filled",#selector(showIsland),enabled:model.canShowPanel)
+            if island.centered {
+                let answerKey=island.answerKeyBound ? "    "+model.bindings[.answer].label:""
+                let toolsKey=island.controlsKeyBound ? "    "+model.bindings[.controls].label:""
+                add((island.folded ? "显示居中答案":"隐藏居中答案")+answerKey,"eye",#selector(centerAnswerFromMenu),enabled:island.canShowAnswer)
+                add((island.isVisible ? "收起控制条":"显示控制条")+toolsKey,"menubar.rectangle",#selector(centerToolsFromMenu),enabled:!island.controlsRequired)
+            }
             let hint=model.keyBound ? "    "+model.shortcut.rawValue:""
             add((model.collecting ? model.actionTitle:"截图分析")+hint,model.collecting ? "paperplane":"camera",#selector(captureFromMenu),enabled:model.canCapture)
                 .toolTip=model.collecting ? PracticeHelp.send:PracticeHelp.capture
             if model.isAbility {
                 add("加图"+(model.appendBound ? "    "+model.appendShortcut.rawValue:""),"plus.square.on.square",#selector(appendFromMenu),enabled:model.canAppend)
                     .toolTip=PracticeHelp.append
-                add("取消暂存或请求"+(model.cancelBound ? "    ⌥ Esc":""),"xmark.circle",#selector(cancelFromMenu),enabled:model.canCancel)
+            }
+            if model.isAbility || model.busy {
+                add("取消暂存或请求"+(model.cancelBound ? "    "+model.bindings[.cancel].label:""),"xmark.circle",#selector(cancelFromMenu),enabled:model.canCancel)
                     .toolTip=model.review.working ? PracticeHelp.cancelReview:(model.collecting ? PracticeHelp.discard:PracticeHelp.cancel)
             }
-            add("Astra 验算","checkmark.seal",#selector(verifyFromMenu),enabled:model.canVerify)
+            let verifyHint=model.verifyBound ? "    "+model.bindings[.verify].label:""
+            add("Astra 验算"+verifyHint,"checkmark.seal.fill",#selector(verifyFromMenu),enabled:model.canVerify)
                 .toolTip=PracticeHelp.verify
         } else if model.ready {
             if model.target==nil {add("快速开始","bolt.fill",#selector(quickStartFromMenu),enabled:model.canQuickStart)}
@@ -155,7 +167,7 @@ extension Studio:NSMenuDelegate {
         let screens=model.screenOptions
         choices("显示屏幕","display",screens,screens.first{$0.id==model.panelScreen},#selector(monitorFromMenu(_:)),label:\.title)
         choices("显示位置","arrow.up.arrow.down",PanelEdge.allCases,model.panelEdge,#selector(edgeFromMenu(_:)),label:\.title)
-        choices("显示模式 · "+model.effectiveMode.title,"rectangle.inset.filled",
+        choices("显示模式 · "+(model.panelEdge == .center ? "轻薄玻璃":model.effectiveMode.title),"rectangle.inset.filled",
                 PanelMode.allCases,model.effectiveMode,#selector(modeFromMenu(_:)),enabled:model.panelEdge == .top,label:\.title)
         let dwell=model.panel[model.exercise]
         choices("结果停留时间 · "+dwell.title,"timer",Dwell.allCases,dwell,#selector(dwellFromMenu(_:)),label:\.title)
@@ -167,10 +179,18 @@ extension Studio:NSMenuDelegate {
         pin.state=model.pinned ? .on:.off
         if model.active {add("完成练习","checkmark.circle",#selector(finishFromMenu),enabled:!model.showingSettings && !model.picking && !model.showingPreferences)}
         menu.addItem(.separator())
+        add("快捷键设置…","keyboard",#selector(openKeySettings),enabled:!model.picking && !model.showingSettings && !model.showingPreferences)
         add("偏好设置…","gearshape",#selector(openPreferences),enabled:!model.picking && !model.showingSettings && !model.showingPreferences)
         add("屏幕录制权限…","lock.shield",#selector(showScreenSetup),enabled:canShowScreenSetup)
             .toolTip="完成两种练习后可检查或重新设置权限。"
         add("退出 Seikaku Studio","power",#selector(quitFromMenu))
+    }
+    @objc func centerAnswerFromMenu() {island.toggleAnswer()}
+    @objc func centerToolsFromMenu() {island.toggleControls()}
+    @objc func openKeySettings() {
+        guard !setup.presented,!model.showingSettings,!model.picking,!model.showingPreferences else {return}
+        expand()
+        model.openKeys()
     }
     @objc func modeFromMenu(_ item:NSMenuItem) {
         if let mode=item.representedObject as? PanelMode {model.effectiveMode=mode}
@@ -204,7 +224,7 @@ extension Studio:NSMenuDelegate {
     @objc func captureFromMenu() {model.readOnce()}
     @objc func verifyFromMenu() {
         guard model.canVerify else {return}
-        expand()
+        if !island.centered {expand()}
         model.verify()
     }
     @objc func settingsFromMenu() {

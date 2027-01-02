@@ -136,8 +136,15 @@ private func example(_ page:Int)->CGImage {
         precondition(app.draft.isEmpty && !app.appendBound && !app.cancelBound)
         app.selectExercise(.ability)
         precondition(app.draft.isEmpty && app.active)
-        app.shortcut = .shift
-        precondition(app.appendShortcut == .control)
+        app.editShortcuts(true)
+        precondition(app.assign(.capture,.shift) != nil && app.appendShortcut == .shift)
+        precondition(app.assign(.append,.control)==nil && app.assign(.capture,.shift)==nil)
+        app.setAbilityKeys={key,a,c in
+            precondition(key == .control)
+            add=a;cancel=c;return (true,true)
+        }
+        app.editShortcuts(false)
+        precondition(app.shortcut == .shift && app.appendShortcut == .control && app.active)
         app.finish()
         add();single();cancel()
         precondition(!app.active && !app.collecting && !app.keyBound && pipe.tasks.count==6)

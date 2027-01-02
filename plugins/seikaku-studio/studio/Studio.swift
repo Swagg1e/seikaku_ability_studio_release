@@ -72,15 +72,14 @@ struct Panel:View {
                 Label(target.name,systemImage:"checkmark.circle.fill").foregroundStyle(.teal)
                     .lineLimit(2).help(target.name)
             } else {
-                Text("可手动选择窗口，或点「快速开始」后切到练习窗口按 ⌥⇧B 绑定。").foregroundStyle(.secondary)
+                Text("可手动选择窗口，或点「快速开始」后切到练习窗口按 \(model.bindings[.focus].label) 绑定。").foregroundStyle(.secondary)
             }
             Divider()
             HStack {
                 Label("截图快捷键",systemImage:"keyboard").fontWeight(.medium)
                 Spacer()
-                Picker("快捷键",selection:$model.shortcut) {
-                    ForEach(Shortcut.allCases){key in Text(key.rawValue).tag(key)}
-                }.labelsHidden().pickerStyle(.segmented).frame(width:230)
+                Text(model.shortcut.label).monospaced()
+                Button("快捷键设置…"){model.openKeys()}.disabled(model.picking)
             }
             if model.isAbility {
                 Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:9) {
@@ -97,7 +96,7 @@ struct Panel:View {
                         Text("数量、言语、逻辑、图形、空间及其他类别")
                     }
                 }.labelStyle(.titleAndIcon)
-                Text("单图按 \(model.shortcut.rawValue)。多图每张按 \(model.appendShortcut.rawValue) 暂存，最多 4 张，再按 \(model.shortcut.rawValue) 只发送已存图。⌥ Esc 取消暂存或分析。")
+                Text("单图按 \(model.shortcut.rawValue)。多图每张按 \(model.appendShortcut.rawValue) 暂存，最多 4 张，再按 \(model.shortcut.rawValue) 只发送已存图。\(model.bindings[.cancel].label) 取消暂存或分析。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             } else {
                 IntensityControl(value:$model.intensity)
@@ -114,7 +113,7 @@ struct Panel:View {
                 chooseButton
             }
             if model.waitingForWindow {
-                Text(model.focusKeyBound ? "返回浮窗，切到练习窗口后点「绑定当前窗口」或按 ⌥⇧B。也可以在这里手动选窗。":"返回浮窗，切到练习窗口后点「绑定当前窗口」。也可以在这里手动选窗。")
+                Text(model.focusKeyBound ? "返回浮窗，切到练习窗口后点「绑定当前窗口」或按 \(model.bindings[.focus].label)。也可以在这里手动选窗。":"返回浮窗，切到练习窗口后点「绑定当前窗口」。也可以在这里手动选窗。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
             HStack {
@@ -137,9 +136,7 @@ struct Panel:View {
                     }
                 if model.canSupplement {Button("补图"){model.supplement()}.help(PracticeHelp.supplement)}
                 }
-                Button {model.verify()} label:{Label("Astra 验算",systemImage:"checkmark.seal")}
-                    .disabled(!model.canVerify)
-                        .help(PracticeHelp.verify)
+                AstraButton(model:model,location:.main)
             }
             if model.collecting {DraftStrip(model:model)}
             ScrollView {
@@ -241,7 +238,7 @@ struct Panel:View {
                 }
             }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
                 .disabled(!model.canSwitch)
-                .help("按 ⌥⇧− 或 ⌥⇧+ 来回切换练习。两种练习分别保留窗口和进度。有暂存图时，请先发送或取消。")
+                .help("按 \(model.bindings[.minus].label) 或 \(model.bindings[.plus].label) 来回切换练习。两种练习分别保留窗口和进度。有暂存图时，请先发送或取消。")
                 .onChange(of:model.exercise){_,_ in inspect=false;preview=false;copied=false}
                 Spacer()
                 Button {model.showingSettings=true} label:{
@@ -292,7 +289,7 @@ struct Panel:View {
                         Button {model.quickStart()} label:{Label("快速开始",systemImage:"bolt.fill")}
                             .buttonStyle(.borderedProminent).tint(accent).controlSize(.large)
                             .disabled(!model.canQuickStart)
-                            .help("先进入浮窗，切到练习窗口后点「绑定当前窗口」或按 ⌥⇧B。绑定时不截图。")
+                            .help("先进入浮窗，切到练习窗口后点「绑定当前窗口」或按 \(model.bindings[.focus].label)。绑定时不截图。")
                     }
                     Button("开始练习"){model.start()}.disabled(!model.ready || model.target==nil || model.picking)
                         .buttonStyle(.borderedProminent).tint(accent).controlSize(.large)
@@ -322,8 +319,11 @@ struct Panel:View {
     var observation:AnyCancellable?
     var pinObservation:AnyCancellable?
     var statusItem:NSStatusItem?
+    private let verifyKey=CaptureKey()
+    private var verifyCombo:Shortcut?
     private let switchKeys=SwitchKey.allCases.map { ($0,CaptureKey()) }
     private var globalSwitching:Bool?
+    private var switchBindings:KeyBindings?
     private(set) var switchHint=""
     private var layoutPending=false
     private var visibilityToken=0
@@ -445,16 +445,39 @@ struct Panel:View {
         }
         #endif
     }
+    // Keep the registration through verification so holding the key cannot send another request.
+    private func updateVerifyKey() {
+        let available=model.active && model.hasAnswer && model.preview != nil && !model.collecting &&
+            !model.editingShortcuts && (model.canVerify || model.review.working)
+        let combo=available ? model.bindings[.verify]:nil
+        guard combo != verifyCombo else {return}
+        verifyCombo=combo
+        verifyKey.clear()
+        guard let combo else {model.verifyBound=false;return}
+        model.verifyBound=verifyKey.bind(combo) { [weak self] in
+            guard let self,self.model.canVerify,self.model.hasAnswer,!self.model.editingShortcuts,
+                  self.window.attachedSheet==nil,NSApp.modalWindow==nil else {return}
+            self.model.verify()
+        }
+    }
     // Only reserve system shortcuts while a practice is running or paused.
     // Changing tabs must not re-register the key that is still held down.
     private func updateSwitchKeys() {
+        updateVerifyKey()
         let global=model.hasSession
-        guard globalSwitching != global else {return}
+        if model.editingShortcuts {
+            if globalSwitching != nil {for (_,binding) in switchKeys {binding.clear()}}
+            globalSwitching=nil
+            return
+        }
+        guard globalSwitching != global || switchBindings != model.bindings else {return}
         globalSwitching=global
+        switchBindings=model.bindings
         var hints=[String]()
         for (key,binding) in switchKeys {
-            let bound=binding.bindSwitch(key,global:global) { [weak self] in self?.switchExercise() }
-            hints.append(key.rawValue+(bound ? "":"（已占用）"))
+            let combo=model.bindings[key == .minus ? .minus:.plus]
+            let bound=binding.bind(combo,global:global) { [weak self] in self?.switchExercise() }
+            hints.append(combo.label+(bound ? "":"（已占用）"))
         }
         switchHint=hints.joined(separator:" / ")
     }
@@ -552,6 +575,7 @@ struct Panel:View {
     func applicationWillTerminate(_ notification:Notification) {
         island?.dismiss()
         observation=nil;pinObservation=nil
+        verifyKey.clear()
         for (_,binding) in switchKeys {binding.clear()}
         if let statusItem {NSStatusBar.system.removeStatusItem(statusItem)}
         model?.finish()

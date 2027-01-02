@@ -6,20 +6,41 @@ struct PreferencesSheet:View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var body:some View {
         VStack(alignment:.leading,spacing:15) {
-            Picker("偏好设置",selection:$model.recordTab) {
-                Text("浮窗设置").tag(false)
-                Text("练习记录").tag(true)
+            Picker("偏好设置",selection:$model.preferenceTab) {
+                Text("浮窗设置").tag(Practice.PreferenceTab.panel)
+                Text("快捷键").tag(Practice.PreferenceTab.shortcuts)
+                Text("练习记录").tag(Practice.PreferenceTab.records)
             }.labelsHidden().pickerStyle(.segmented)
-            if model.recordTab {
-                RecordSettings(model:model)
+            if model.preferenceTab == .shortcuts {
+                ShortcutEditor(model:model)
             } else {
-            VStack(alignment:.leading,spacing:12) {
-                Picker("显示屏幕",selection:$model.panelScreen) {
-                    ForEach(model.screenOptions){item in Text(item.title).tag(item.id)}
+                if model.recordTab {
+                    RecordSettings(model:model)
+                } else {
+                    panelSettings
                 }
-                Picker("显示位置",selection:$model.panelEdge) {
-                    ForEach(PanelEdge.allCases,id:\.self){item in Text(item.title).tag(item)}
-                }.pickerStyle(.segmented)
+                HStack {
+                    if !model.recordTab {Button("恢复默认"){model.restorePanelDefaults()}}
+                    Spacer()
+                    Button("完成"){model.showingPreferences=false}.keyboardShortcut(.defaultAction)
+                }
+            }
+        }.padding(20).frame(width:492)
+            .onExitCommand {model.showingPreferences=false}
+    }
+    @ViewBuilder private var panelSettings:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Picker("显示屏幕",selection:$model.panelScreen) {
+                ForEach(model.screenOptions){item in Text(item.title).tag(item.id)}
+            }
+            Picker("显示位置",selection:$model.panelEdge) {
+                ForEach(PanelEdge.allCases,id:\.self){item in Text(item.title).tag(item)}
+            }.pickerStyle(.segmented)
+            if model.panelEdge == .center {
+                CenterControls(style:$model.centerStyle)
+                Text("提示和答案允许鼠标穿透。\(model.bindings[.answer].label) 显隐答案，\(model.bindings[.controls].label) 显示下方按钮。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            } else {
                 Picker("显示模式",selection:$model.effectiveMode) {
                     ForEach(PanelMode.allCases,id:\.self){item in Text(item.title).tag(item)}
                 }.pickerStyle(.segmented).disabled(model.panelEdge == .bottom)
@@ -27,34 +48,26 @@ struct PreferencesSheet:View {
                      ? "底部居中仅支持独立浮窗。切回顶部后恢复原显示模式。"
                      : "自动适配会在带刘海的屏幕上贴合刘海，其他屏幕使用独立浮窗。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                Text("底部位置和指定外接屏仅本次运行有效。切换显示屏幕不会改变截图目标。")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            }.padding(16).background(.background,in:RoundedRectangle(cornerRadius:12))
-            VStack(alignment:.leading,spacing:11) {
-                Label("结果停留时间",systemImage:"timer").font(.headline)
-                ForEach(Exercise.allCases,id:\.self){e in
-                    Picker(e.title,selection:Binding(get:{model.panel[e]},set:{value in
-                        model.panel[e]=value
-                        if model.exercise==e {model.holdResults=false}
-                    })) {
-                        ForEach(Dwell.allCases,id:\.self){d in Text(d.title).tag(d)}
-                    }
+            }
+            Text("底部位置和指定外接屏仅本次运行有效。切换显示屏幕不会改变截图目标。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        }.padding(16).background(.background,in:RoundedRectangle(cornerRadius:12))
+        VStack(alignment:.leading,spacing:11) {
+            Label("结果停留时间",systemImage:"timer").font(.headline)
+            ForEach(Exercise.allCases,id:\.self){e in
+                Picker(e.title,selection:Binding(get:{model.panel[e]},set:{value in
+                    model.panel[e]=value
+                    if model.exercise==e {model.holdResults=false}
+                })) {
+                    ForEach(Dwell.allCases,id:\.self){d in Text(d.title).tag(d)}
                 }
-                Text("悬停暂停计时，收起后移到浮窗可再次查看。锁形按钮保持本轮结果展开，图钉仅控制置顶。")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                Divider()
-                Toggle("动画效果",isOn:$model.panel.animations).toggleStyle(.switch)
-                if reduceMotion {Text("系统已开启减少动态效果。").font(.caption).foregroundStyle(.secondary)}
-            }.padding(16).background(.background,in:RoundedRectangle(cornerRadius:12))
             }
-            HStack {
-                if !model.recordTab {Button("恢复默认"){model.restorePanelDefaults()}}
-                Spacer()
-                Button("完成"){model.showingPreferences=false}.keyboardShortcut(.defaultAction)
-            }
-        }.padding(22).frame(width:462)
-            .onDisappear {model.recordTab=false}
-            .onExitCommand {model.showingPreferences=false}
+            Text(model.panelEdge == .center ? "停留时间结束后答案淡出。可在菜单栏的小书中保持展开或再次显示。" : "悬停暂停计时，收起后移到浮窗可再次查看。锁形按钮保持本轮结果展开，图钉仅控制置顶。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Divider()
+            Toggle("动画效果",isOn:$model.panel.animations).toggleStyle(.switch)
+            if reduceMotion {Text("系统已开启减少动态效果。").font(.caption).foregroundStyle(.secondary)}
+        }.padding(16).background(.background,in:RoundedRectangle(cornerRadius:12))
     }
 }
 
@@ -173,5 +186,51 @@ private struct RecordSettings:View {
                     Button("取消",role:.cancel){}
                 }
         }.onAppear {refresh()}.onChange(of:model.busy){_,busy in if !busy {refresh()}}
+    }
+}
+
+private struct CenterControls:View {
+    @Binding var style:CenterStyle
+    private var color:Binding<Color> {
+        Binding(get:{Color(nsColor:style.color)},set:{style.color=NSColor($0)})
+    }
+    var body:some View {
+        VStack(spacing:9) {
+            HStack(spacing:14) {
+                CenterPreview(style:style).frame(width:216,height:76)
+                    .background(LinearGradient(colors:[.white,Color(red:0.55,green:0.78,blue:1),.teal.opacity(0.62)],
+                                               startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:11))
+                    .accessibilityLabel("屏幕居中示例")
+                VStack(alignment:.leading,spacing:8) {
+                    ColorPicker("字色",selection:color,supportsOpacity:false)
+                    HStack(spacing:9) {
+                        ForEach([NSColor.black,NSColor.white,NSColor.systemMint,NSColor.systemBlue],id:\.self){ swatch in
+                            Button {style.color=swatch} label:{
+                                Circle().fill(Color(nsColor:swatch)).frame(width:19,height:19)
+                                    .overlay(Circle().stroke(.secondary.opacity(0.45)))
+                            }.buttonStyle(.plain).accessibilityLabel(swatch.accessibilityName)
+                        }
+                    }
+                }
+            }
+            Grid(horizontalSpacing:12,verticalSpacing:8) {
+                GridRow {
+                    Text("字号").gridColumnAlignment(.leading)
+                    Slider(value:$style.size,in:14...44,step:1).accessibilityLabel("字号")
+                    Text("\(Int(style.size)) 点").monospacedDigit().gridColumnAlignment(.trailing)
+                }
+                GridRow {
+                    Text("玻璃强度")
+                    Slider(value:$style.glass,in:0...1,step:0.01).accessibilityLabel("玻璃强度")
+                        .help("单独调节背景。调至 0% 时只显示文字。")
+                    Text("\(Int((style.glass*100).rounded()))%").monospacedDigit()
+                }
+                GridRow {
+                    Text("整体不透明度")
+                    Slider(value:$style.opacity,in:0.20...1,step:0.05).accessibilityLabel("整体不透明度")
+                    Text("\(Int((style.opacity*100).rounded()))%").monospacedDigit()
+                }
+            }
+        }
     }
 }

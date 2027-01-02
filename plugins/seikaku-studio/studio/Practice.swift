@@ -41,8 +41,21 @@ final class Practice:ObservableObject {
     var isAbility:Bool {exercise == .ability}
     var hasPortrait:Bool {context.ability != true && context.ready}
     var ready:Bool {isAbility || hasPortrait}
-    @Published var showingPreferences=false
-    @Published var recordTab=false
+    @Published var showingPreferences=false {
+        didSet {
+            if !showingPreferences {preferenceTab = .panel}
+            editShortcuts(showingPreferences && preferenceTab == .shortcuts)
+        }
+    }
+    enum PreferenceTab {case panel,shortcuts,records}
+    @Published var preferenceTab=PreferenceTab.panel {
+        didSet {editShortcuts(showingPreferences && preferenceTab == .shortcuts)}
+    }
+    var recordTab:Bool {
+        get {preferenceTab == .records}
+        set {preferenceTab=newValue ? .records:.panel}
+    }
+    func openKeys() {preferenceTab = .shortcuts;showingPreferences=true}
     func openRecords() {recordTab=true;showingPreferences=true}
     let journal:Journal
     @Published var recordMode:RecordMode {
@@ -87,7 +100,12 @@ final class Practice:ObservableObject {
     @Published var panel:PanelPreferences {
         didSet {if panel != oldValue {panel.save(settings)}}
     }
-    @Published var panelEdge=PanelEdge.top
+    @Published var panelEdge:PanelEdge {
+        didSet {settings.set(panelEdge == .center,forKey:PanelEdge.centerKey)}
+    }
+    @Published var centerStyle:CenterStyle {
+        didSet {if centerStyle != oldValue {centerStyle.save(settings)}}
+    }
     @Published private(set) var screenOptions=ScreenOption.options([])
     @Published private(set) var externalDisplay:CGDirectDisplayID?
     var panelScreen:PanelScreen {
@@ -103,7 +121,7 @@ final class Practice:ObservableObject {
         }
     }
     var effectiveMode:PanelMode {
-        get {panelEdge == .bottom ? .floating:panel.mode}
+        get {panelEdge == .top ? panel.mode:.floating}
         set {if panelEdge == .top {panel.mode=newValue}}
     }
     func refreshDisplays(_ displays:[DisplayInfo]) {
@@ -116,6 +134,7 @@ final class Practice:ObservableObject {
         panelEdge = .top
         externalDisplay=nil
         panel=PanelPreferences()
+        centerStyle=CenterStyle()
         holdResults=false
     }
     @Published var holdResults=false
@@ -143,11 +162,13 @@ final class Practice:ObservableObject {
     var canAppend:Bool {isAbility && canCapture && draft.count<4}
     var canSupplement:Bool {isAbility && canVerify && sentFrames.count<4}
     var canCancel:Bool {collecting || busy}
-    var appendShortcut:Shortcut {shortcut == .shift ? .control:.shift}
+    var appendShortcut:Shortcut {bindings[.append]}
     var actionTitle:String {collecting ? "发送 \(draft.count) 张":"截图"}
     @Published private(set) var appendBound=false
     @Published private(set) var cancelBound=false
     struct ReviewState {
+        static let cancelled="已取消验算"
+        var failure:String? {error==Self.cancelled ? nil:error}
         var tiles=0
         var result:Reply?
         var error:String?
@@ -183,7 +204,6 @@ final class Practice:ObservableObject {
         var target:TargetWindow?
         var active=false
         var status="选择一个独立的练习窗口"
-        var shortcut=Shortcut.option
         var reply:Reply?
         var history=PracticeHistory()
         var captured=0,submitted=0,reuse=0
@@ -207,14 +227,14 @@ final class Practice:ObservableObject {
     }
     func selectExercise(_ next:Exercise,resumePanel:Bool=false) {
         guard canSwitch,exercise != next else {return}
-        let saved=SavedPractice(totals:totals,captureMode:captureMode,watch:watch,holdResults:holdResults,failed:failed,target:target,active:active,status:status,shortcut:shortcut,
+        let saved=SavedPractice(totals:totals,captureMode:captureMode,watch:watch,holdResults:holdResults,failed:failed,target:target,active:active,status:status,
             reply:reply,history:history,captured:captured,submitted:submitted,reuse:reuse,
             preview:preview,sentFrames:sentFrames,review:review,cache:cache,order:order)
         releaseResources()
         choices[exercise]=selectedModel
         exercise=next
         selectedModel=choices[next] ?? (isAbility ? .auto:(hasPortrait ? context.preferred ?? .terra:.terra))
-        target=other.target;shortcut=other.shortcut;active=other.active
+        target=other.target;active=other.active
         holdResults=other.holdResults;failed=other.failed
         status=other.status;reply=other.reply;history=other.history
         captured=other.captured;submitted=other.submitted;reuse=other.reuse
@@ -249,7 +269,37 @@ final class Practice:ObservableObject {
         }
     }
     @Published var intensity:Intensity
-    @Published var shortcut=Shortcut.option
+    @Published private(set) var bindings:KeyBindings {
+        didSet {if bindings != oldValue {bindings.save(settings)}}
+    }
+    @Published private(set) var editingShortcuts=false
+    var recordingMonitor:Any? {
+        didSet {if let oldValue {NSEvent.removeMonitor(oldValue)}}
+    }
+    var shortcut:Shortcut {bindings[.capture]}
+    // Updating keyboard bindings must never clear drafts, restart a worker or rebind the source.
+    func editShortcuts(_ editing:Bool) {
+        guard editingShortcuts != editing else {return}
+        recordingMonitor=nil
+        editingShortcuts=editing
+        if editing {
+            disarm()
+        } else if active {
+            if target != nil {bindPracticeKeys()}
+            else if waitingForWindow {armFocusKey()}
+        }
+    }
+    func assign(_ action:KeyAction,_ combination:Shortcut)->String? {
+        guard editingShortcuts else {return "请在快捷键页修改。"}
+        guard combination.valid else {return "请按住 ⌥ 或 ⌃，再按字母、数字、方向键或 Esc。"}
+        if let other=bindings.conflict(action,combination) {return "已用于「"+other.title+"」，请换一个组合。"}
+        let probe=CaptureKey()
+        guard probe.bind(combination,{}) else {return "此组合已被占用，请换一个。"}
+        probe.clear()
+        bindings[action]=combination
+        return nil
+    }
+    func restoreKeys() {if editingShortcuts {bindings=KeyBindings()}}
     private let settings:UserDefaults
     @Published var pinned:Bool {
         didSet {settings.set(pinned,forKey:"pinWindows")}
@@ -261,6 +311,7 @@ final class Practice:ObservableObject {
     }
     @Published private(set) var picking=false
     @Published private(set) var target:TargetWindow?
+    @Published var verifyBound=false
     @Published private(set) var keyBound=false
     @Published private(set) var status="选择一个独立的练习窗口"
     @Published private(set) var reply:Reply?
@@ -357,6 +408,9 @@ final class Practice:ObservableObject {
         recordMode=RecordMode(rawValue:settings.integer(forKey:"studio.records.mode")) ?? .off
         retention=[0,7,30].contains(settings.object(forKey:"studio.records.days") as? Int ?? -1) ? settings.integer(forKey:"studio.records.days"):7
         panel=PanelPreferences.load(settings)
+        panelEdge=settings.bool(forKey:PanelEdge.centerKey) ? .center:.top
+        centerStyle=CenterStyle.load(settings)
+        bindings=KeyBindings.load(settings)
         self.store=store
         rememberSettings = !settings.bool(forKey:"disableCodexSave")
         pinned=settings.object(forKey:"pinWindows") as? Bool ?? true
@@ -372,7 +426,8 @@ final class Practice:ObservableObject {
     }
     private func armFocusKey() {
         status=Self.waitingTitle
-        focusKeyBound=focusKey.bindFocus { [weak self] in self?.bindFocusedWindow() }
+        guard !editingShortcuts else {return}
+        focusKeyBound=focusKey.bind(bindings[.focus]) { [weak self] in self?.bindFocusedWindow() }
     }
     func bindFocusedWindow() {
         guard canBindFocus else {return}
@@ -482,6 +537,13 @@ final class Practice:ObservableObject {
     }
     private var binding=0
     private func arm() {
+        bindPracticeKeys()
+        // Warm up the transport only. No capture, profile or request on start.
+        bridge=try? makePipe()
+        bridge?.warm()
+    }
+    private func bindPracticeKeys() {
+        guard !editingShortcuts else {return}
         binding+=1
         let token=binding
         let read:()->Void={ [weak self] in
@@ -489,35 +551,38 @@ final class Practice:ObservableObject {
             self.readOnce()
         }
         keyBound=setKey?(shortcut,read) ?? key.bind(shortcut,read)
+        let cancel:()->Void={ [weak self] in
+            guard let self,self.binding==token,!self.showingPreferences else {return}
+            self.cancelCurrent()
+        }
         if isAbility {
             let add:()->Void={ [weak self] in
                 guard let self,self.binding==token else {return}
                 self.appendShot()
             }
-            let cancel:()->Void={ [weak self] in
-                guard let self,self.binding==token else {return}
-                self.cancelCurrent()
-            }
             if let setAbilityKeys {(appendBound,cancelBound)=setAbilityKeys(appendShortcut,add,cancel)}
             else if setKey==nil {
                 appendBound=appendKey.bind(appendShortcut,add)
-                cancelBound=cancelKey.bindCancel(cancel)
             }
         }
-        // Warm up the transport only. No capture, profile or request on start.
-        bridge=try? makePipe()
-        bridge?.warm()
+        if setKey==nil && (!isAbility || setAbilityKeys==nil) {
+            cancelBound=cancelKey.bind(bindings[.cancel],cancel)
+        }
+    }
+    private func disarm() {
+        binding+=1
+        key.clear();appendKey.clear();cancelKey.clear();focusKey.clear()
+        focusKeyBound=false
+        appendBound=false;cancelBound=false
+        if keyBound {releaseKey?()}
+        keyBound=false
     }
     private func releaseResources() {
         lastReading=nil
         generation+=1
-        binding+=1
         clearDraft()
-        key.clear();appendKey.clear();cancelKey.clear();focusKey.clear()
-        focusKeyBound=false;bindingFocus=false
-        appendBound=false;cancelBound=false
-        if keyBound {releaseKey?()}
-        keyBound=false
+        disarm()
+        bindingFocus=false
         job?.cancel();job=nil
         bridge?.stop();bridge=nil
         picker.stop()
@@ -791,7 +856,7 @@ final class Practice:ObservableObject {
             }
         } catch {endReview(error.localizedDescription)}
     }
-    func endReview(_ message:String="已取消验算") {
+    func endReview(_ message:String=ReviewState.cancelled) {
         guard review.working else {return}
         generation+=1
         bridge?.stop();bridge=nil

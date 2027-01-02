@@ -13,8 +13,39 @@ enum PanelMonitor:String,Codable,CaseIterable {
     }
 }
 enum PanelEdge:CaseIterable {
-    case top,bottom
-    var title:String {self == .top ? "顶部居中":"底部居中"}
+    case top,bottom,center
+    var title:String {
+        switch self {case .top:return "顶部居中";case .bottom:return "底部居中";case .center:return "屏幕居中"}
+    }
+    static let centerKey="studio.center.enabled"
+}
+
+// Keep the existing panel and screen preferences independently decodable.
+struct CenterStyle:Codable,Equatable {
+    static let key="studio.center.style.v1"
+    var size:CGFloat=26
+    var red:CGFloat=0.04
+    var green:CGFloat=0.12
+    var blue:CGFloat=0.17
+    var opacity:CGFloat=0.95
+    var glass:CGFloat=0.16
+    var color:NSColor {
+        get {NSColor(srgbRed:red,green:green,blue:blue,alpha:1)}
+        set {
+            guard let c=newValue.usingColorSpace(.sRGB) else {return}
+            red=c.redComponent;green=c.greenComponent;blue=c.blueComponent
+        }
+    }
+    static func load(_ settings:UserDefaults)->Self {
+        guard let data=settings.data(forKey:key),
+              let value=try? JSONDecoder().decode(Self.self,from:data),
+              (14...44).contains(value.size),(0.2...1).contains(value.opacity),(0...1).contains(value.glass),
+              [value.red,value.green,value.blue].allSatisfy({(0...1).contains($0)}) else {return Self()}
+        return value
+    }
+    func save(_ settings:UserDefaults) {
+        if let data=try? JSONEncoder().encode(self) {settings.set(data,forKey:Self.key)}
+    }
 }
 
 // A connected display is a session selection, never part of the saved monitor preference.
@@ -92,13 +123,16 @@ struct PanelAnchor:Equatable {
     var attached:Bool
     var lip:CGFloat
     func rect(_ size:NSSize)->NSRect {
-        let y=edgeY.rounded(.up)-(edge == .top ? size.height:0)
+        let y=edge == .center ? (edgeY-size.height/2).rounded():edgeY.rounded(.up)-(edge == .top ? size.height:0)
         return NSRect(x:(center-size.width/2).rounded(),y:y,width:size.width,height:size.height)
     }
     static func bottom(frame:CGRect,visible:CGRect)->Self {
         Self(center:frame.midX,edgeY:max(frame.minY,visible.minY)+4,edge:.bottom,attached:false,lip:0)
     }
     static func forScreen(_ screen:NSScreen,mode:PanelMode,edge:PanelEdge = .top)->Self {
+        if edge == .center {
+            return Self(center:screen.frame.midX,edgeY:screen.frame.midY,edge:.center,attached:false,lip:0)
+        }
         if edge == .bottom {return bottom(frame:screen.frame,visible:screen.visibleFrame)}
         let left=screen.auxiliaryTopLeftArea, right=screen.auxiliaryTopRightArea
         let hasCutout=screen.safeAreaInsets.top>0 && left != nil && right != nil

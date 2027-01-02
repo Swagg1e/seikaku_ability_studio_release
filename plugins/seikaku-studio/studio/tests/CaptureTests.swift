@@ -193,12 +193,24 @@ private func example(_ shift:Int,_ selected:Bool=false) -> CGImage {
         precondition(a.selectedModel == .terra && a.context.portrait==p.portrait && !a.isAbility && a.target==nil)
         print("PASS ability isolated payload, no personality crop or history, model lock while busy, cache reset, restore portrait")
         let ability=Profile(company:"",profile:"",preferred:.auto,confirmed:true,ability:true)
-        let b=Practice(ability)
+        var legacy=KeyBindings()
+        legacy[.capture]=KeyAction.verify.standard
+        legacy[.append] = .control
+        legacy.save(prefs)
+        let migrated=KeyBindings.load(prefs)
+        precondition(migrated[.capture].label=="⌥⇧A" && migrated[.append] == .control)
+        precondition(migrated[.verify].label=="⌃⌥A" && migrated.conflict(.verify,migrated[.verify])==nil)
+        var custom=KeyBindings()
+        custom[.append] = .control
+        custom[.capture] = .shift
+        custom.save(prefs)
+        let b=Practice(ability,settings:prefs,journal:Journal(directory:root))
+        precondition(b.shortcut == .shift && b.appendShortcut == .control)
+        prefs.removeObject(forKey:KeyBindings.key)
         var sources=[String](),keys=[()->Void](),pipes=[Fake]()
         b.makePipe={let task=Fake();pipes.append(task);return task}
         b.setKey={_,cb in keys.append(cb);return true}
         b.selectModel(.sol)
-        b.shortcut = .shift
         b.bind(TargetWindow(name:"ability"){sources.append("a");return example(0)})
         b.start()
         keys[0]()

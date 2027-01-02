@@ -13,9 +13,56 @@ enum PracticeHelp {
     static let discard = "清空本机暂存的图片，不发送。"
 }
 
+struct ShortcutCap:View {
+    let text:String
+    var body:some View {
+        Text(text).font(.system(size:11,weight:.medium,design:.rounded)).fixedSize()
+            .padding(.horizontal,4).frame(height:17)
+            .background(.foreground.opacity(0.08),in:RoundedRectangle(cornerRadius:5))
+            .accessibilityHidden(true)
+    }
+}
+
+// Same action and quota notice in all three layouts.
+struct AstraButton:View {
+    enum Location {case main,edge,center}
+    @ObservedObject var model:Practice
+    let location:Location
+    @Environment(\.colorScheme) private var scheme
+    private var running:Bool {model.review.working}
+    private var title:String {running ? "取消验算":"Astra 验算"}
+    private var key:String? {
+        if running {return model.cancelBound ? model.bindings[.cancel].label:nil}
+        return model.verifyBound ? model.bindings[.verify].label:nil
+    }
+    var body:some View {
+        let dark=location == .edge || (location == .main && scheme == .dark)
+        let ink=dark ? Color(red:0.87,green:0.80,blue:1):Color(red:0.31,green:0.19,blue:0.60)
+        let fill=dark ? ink.opacity(0.15):Color(red:0.92,green:0.89,blue:1).opacity(0.94)
+        let note=running ? PracticeHelp.cancelReview:PracticeHelp.verify
+        let shortcut=key.map{$0+" · "} ?? (model.canVerify && model.hasAnswer ? "快捷键已占用，可在偏好设置中更改。":"")
+        Button {
+            if running {model.endReview()} else {model.verify()}
+        } label:{
+            HStack(spacing:5) {
+                Image(systemName:running ? "xmark.circle.fill":"checkmark.seal.fill")
+                Text(title)
+                if location != .edge,let key {ShortcutCap(text:key)}
+            }.font(.system(size:12,weight:.semibold))
+                .padding(.horizontal,location == .edge ? 8:10).frame(height:location == .edge ? 24:28)
+                .foregroundStyle(ink).background(fill,in:Capsule())
+                .overlay(Capsule().strokeBorder(ink.opacity(0.16),lineWidth:0.7))
+                .contentShape(Capsule())
+        }.buttonStyle(.plain).fixedSize().disabled(!running && !model.canVerify)
+            .accessibilityLabel(title).accessibilityHint(note)
+            .help(shortcut+note)
+    }
+}
+
 // The same numbered previews are used in the top panel and the main window.
 struct DraftStrip:View {
     @ObservedObject var model:Practice
+    var compact=false
     @State private var inspecting:String?
     var body:some View {
         HStack(spacing:9) {
@@ -42,10 +89,12 @@ struct DraftStrip:View {
                     }.offset(x:4,y:-4).disabled(!model.canCapture).help("移除第 \(index+1) 张")
                 }
             }
-            Spacer(minLength:0)
-            Text(model.failed ? model.status:(model.adding ? "正在加图…":"仅发已存图"))
-                .font(.system(size:11)).foregroundStyle(model.failed ? Color.orange:Color.secondary)
-                .lineLimit(2).fixedSize(horizontal:false,vertical:true)
+            if !compact {
+                Spacer(minLength:0)
+                Text(model.failed ? model.status:(model.adding ? "正在加图…":"仅发已存图"))
+                    .font(.system(size:11)).foregroundStyle(model.failed ? Color.orange:Color.secondary)
+                    .lineLimit(2).fixedSize(horizontal:false,vertical:true)
+            }
         }.buttonStyle(.plain).frame(height:46)
     }
 }
@@ -77,7 +126,7 @@ struct CaptureClock:View {
                     Button {model.cancelAnalysis()} label:{
                         HStack(spacing:3) {Image(systemName:"xmark.circle");Text("取消")}
                             .frame(height:23).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help((model.cancelBound ? "⌥Esc · ":"")+PracticeHelp.cancel)
+                    }.buttonStyle(.plain).help((model.cancelBound ? model.bindings[.cancel].label+" · ":"")+PracticeHelp.cancel)
                         .accessibilityLabel("取消本题分析")
                 }.fixedSize()
             }.fixedSize()
@@ -239,7 +288,6 @@ struct VerificationCard:View {
                     ProgressView().controlSize(.small)
                     Text("正在独立分析上次截图…")
                     Spacer()
-                Button("取消验算"){model.endReview()}.help(PracticeHelp.cancelReview)
                 }
             } else if let message=model.review.error {
                 Text(message).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)

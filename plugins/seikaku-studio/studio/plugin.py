@@ -89,7 +89,7 @@ def open_app(context):
 def handle(method, params):
     if method=="initialize":
         return dict(protocolVersion=params.get("protocolVersion","2024-11-05"),capabilities={"tools":{}},
-                    serverInfo=dict(name="seikaku-studio",version="2.11.5"))
+                    serverInfo=dict(name="seikaku-studio",version="2.12.1"))
     if method=="ping": return {}
     if method=="tools/list": return dict(tools=[TOOL,ABILITY_TOOL,update_check.TOOL])
     if method=="tools/call" and params.get("name")==update_check.TOOL["name"]:
